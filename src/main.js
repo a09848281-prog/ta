@@ -236,6 +236,8 @@ async function scanWholeVideo() {
   state.lastFrame=-1;
   state.lastTimestamp=0;
   state.lastDepthVideoTime=-1;
+  state.framesScanned=0;
+  state.analysisError=null;
   state.audioOnsets=[];state.lastAudioOnsetTime=-1;state.ocrChangeScore=0;state.lastOcrText='';
   getBridge().clearTaps?.();
   getBridge().resetAutoTaps();
@@ -678,26 +680,33 @@ const MODEL_ASSETS=[
   'vendor/mediapipe/wasm/vision_wasm_internal.wasm',
   'vendor/tesseract/worker.min.js',
   'vendor/tesseract/tesseract-core-simd-lstm.wasm.js',
-  'vendor/tesseract/tesseract-core-simd-lstm.wasm'
+  'vendor/tesseract/tesseract-core-simd-lstm.wasm',
+  'runtime-assets.json'
 ];
 async function registerLocalCache() {
-  const total=MODEL_ASSETS.length;
+  let assets=MODEL_ASSETS.slice();
+  const totalLabel=()=>assets.length;
   try{
+    const manifestResponse=await fetch(localPath('runtime-assets.json'),{credentials:'same-origin'});
+    if(manifestResponse.ok){
+      const manifest=await manifestResponse.json();
+      assets=[...new Set([...assets,...(Array.isArray(manifest.assets)?manifest.assets:[])])];
+    }
     if('serviceWorker' in navigator){
       await navigator.serviceWorker.register(localPath('sw.js'),{scope:BASE});
       await navigator.serviceWorker.ready;
     }
     const cache=('caches' in window)?await caches.open('tv-static-v2'):null;
-    for(let i=0;i<MODEL_ASSETS.length;i++){
-      const path=MODEL_ASSETS[i],url=localPath(path);
+    for(let i=0;i<assets.length;i++){
+      const path=assets[i],url=localPath(path);
       let cached=cache?await cache.match(url):null;
       if(!cached){
-        progress('AIモデルをダウンロード中… '+(i+1)+' / '+total+'\n'+path);
+        progress('AIモデルをダウンロード中… '+(i+1)+' / '+totalLabel()+'\n'+path);
         const response=await fetch(url,{credentials:'same-origin'});
         if(!response.ok)throw new Error(path+' の読み込みに失敗しました（HTTP '+response.status+'）');
         if(cache){try{await cache.put(url,response.clone());}catch(cacheError){console.warn('model cache write skipped:',path,cacheError);}}
       }
-      progress('AIモデルを準備中… '+(i+1)+' / '+total);
+      progress('AIモデルを準備中… '+(i+1)+' / '+totalLabel());
     }
     // Load all engine code once so the first Start press does not wait for JS chunks.
     visionModule ||= await import('@mediapipe/tasks-vision');
