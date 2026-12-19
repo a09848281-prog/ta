@@ -449,15 +449,17 @@ function calibrate(){
 }
 
 window.TypingVisionBridge = {
-  getTaps:()=>taps.map(t=>({...t,rawCoord:{...t.rawCoord},correctedCoord:{...t.correctedCoord},features:{...(t.features||{})}})),
+  getTaps:()=>taps.map(t=>({...t,rawCoord:{...t.rawCoord},correctedCoord:{...t.correctedCoord},features:{...(t.features||{})},candidates:rankForTap(t).candidates.slice(0,3)})),
   getCurrentKeys:()=>currentKeys.map(k=>({...k})),
   setCorners:(points)=>{corners=points.map(p=>({x:p.x,y:p.y}));updateHomography();drawOverlay();},
+  getCorners:()=>((corners||defaultCorners).map(p=>({x:p.x,y:p.y}))),
   isInsideKeyboard:(x,y)=>{const p=normFromSource(x,y);return p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1;},
   setTapFeatures:(index,features)=>{if(!taps[index])return;taps[index].features={...(taps[index].features||{}),...features};refreshAll();},
   setTemporalProb:(index,prob)=>{if(!taps[index]||!Array.isArray(prob))return;taps[index].temporalProb=prob.slice();refreshAll();},
   setTemporalBatch:(list)=>{if(!Array.isArray(list))return;list.forEach((p,i)=>{if(taps[i]&&Array.isArray(p))taps[i].temporalProb=p.slice();});refreshAll();},
   getTemporalState:()=>window.__tvTemporalState||null,
   setTemporalState:(value)=>{window.__tvTemporalState=value||null;},
+  setTemporalEnabled:(value)=>{temporalEnabled=!!value;refreshAll();},
   setTemporalEnabled:(value)=>{temporalEnabled=!!value;refreshAll();},
   resetAutoTaps:()=>{$('autoTapCount').textContent='0';}
 };
@@ -467,9 +469,6 @@ window.addEventListener('tv:detected-tap',ev=>{
   addTap(ev.detail.x,ev.detail.y);
   if(taps[index])taps[index].features={...(taps[index].features||{}),...(ev.detail.features||{}),source:ev.detail.source||'auto'};
   refreshAll();
-});
-window.addEventListener('tv:audio-peak',ev=>{
-  if(taps.length){const t=taps[taps.length-1];t.features={...(t.features||{}),audioPeakScore:ev.detail.score||0};refreshAll();}
 });
 
 function buildResults(){
