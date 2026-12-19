@@ -62,6 +62,9 @@ jobs:
     steps:
       - name: Configure Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
+          token: ${{ secrets.PAGES_TOKEN || github.token }}
       - name: Deploy Pages
         id: deployment
         uses: actions/deploy-pages@v4
