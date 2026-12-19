@@ -250,7 +250,8 @@ async function scanWholeVideo() {
     state.lastFrame=-1;
   }
 }
-\nfunction detectQuadrilateral() {
+
+function detectQuadrilateral() {
   if (!video.videoWidth) throw new Error('動画を読み込んでください。');
   const w=200,h=Math.max(90,Math.round(200*video.videoHeight/video.videoWidth));
   const c=document.createElement('canvas');c.width=w;c.height=h;
@@ -519,7 +520,8 @@ function ngramScore(input,word) {
 function languageSuggestions() {
   const bridge=getBridge(),taps=bridge.getTaps();
   const input=taps.map(t=>t.groundTruth||t.candidates?.[0]?.char||'').join('').toLowerCase();
-  if(!state.enabled.language){$('ngramOutput').textContent='文脈候補はOFFです。設定をONにしてください。';return;}\n  if(!input){$('ngramOutput').textContent='入力候補がありません。打鍵候補または正解ラベルを記録してください。';return;}
+  if(!state.enabled.language){$('ngramOutput').textContent='文脈候補はOFFです。設定をONにしてください。';return;}
+  if(!input){$('ngramOutput').textContent='入力候補がありません。打鍵候補または正解ラベルを記録してください。';return;}
   const isJapanese=$('language').value==='ja';
   if(isJapanese){
     const kana=/[ぁ-んァ-ヶ]/.test(input)?input:romajiToKana(input);
