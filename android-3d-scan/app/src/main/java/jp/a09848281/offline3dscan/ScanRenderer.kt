@@ -184,7 +184,7 @@ class ScanRenderer(
                 synchronized(pointsLock) {
                     val limit = quality.maxPoints
                     var changed = false
-                    while (data.remaining() >= 4 && points.size < limit) {
+                    while (data.remaining() >= 4) {
                         val x = data.get()
                         val y = data.get()
                         val z = data.get()
@@ -192,6 +192,7 @@ class ScanRenderer(
                         if (confidence < MIN_CONFIDENCE || !x.isFinite() || !y.isFinite() || !z.isFinite()) continue
                         // Transform this frame's world points into the persistent scan-anchor space.
                         val local = anchor.pose.inverse().transformPoint(floatArrayOf(x, y, z))
+                        if (local.any { !it.isFinite() }) continue
                         val step = quality.voxelSize
                         val key = Voxel(
                             (local[0] / step).roundToInt(),
@@ -199,8 +200,16 @@ class ScanRenderer(
                             (local[2] / step).roundToInt()
                         )
                         if (!points.containsKey(key)) {
-                            points[key] = ScanPoint(local[0], local[1], local[2], confidence)
-                            changed = true
+                            // Keep the moving scan window useful after the initial point cap is reached.
+                            // Old voxels are evicted FIFO instead of silently freezing the cloud at its first view.
+                            if (points.size >= limit) {
+                                val oldest = points.entries.firstOrNull()?.key
+                                if (oldest != null) points.remove(oldest)
+                            }
+                            if (points.size < limit) {
+                                points[key] = ScanPoint(local[0], local[1], local[2], confidence)
+                                changed = true
+                            }
                         }
                     }
                     if (changed) pointVersion++
@@ -212,16 +221,39 @@ class ScanRenderer(
     }
 
     private fun maybeCaptureSourceFrame(frame: Frame, anchor: Anchor) {
+        val currentStore = store ?: return
         val now = SystemClock.elapsedRealtime()
         if (now - lastCaptureAt < quality.captureIntervalMs) return
-        lastCaptureAt = now
-        val currentStore = store ?: return
+        var image: android.media.Image? = null
         try {
-            val image = frame.acquireCameraImage()
+            image = frame.acquireCameraImage()
+            val intrinsics = frame.camera.imageIntrinsics
+            val sourceDimensions = IntArray(2)
+            val focal = FloatArray(2)
+            val principal = FloatArray(2)
+            intrinsics.getImageDimensions(sourceDimensions, 0)
+            intrinsics.getFocalLength(focal, 0)
+            intrinsics.getPrincipalPoint(principal, 0)
+            if (sourceDimensions[0] <= 0 || sourceDimensions[1] <= 0) {
+                throw IllegalStateException("ARCore camera image dimensions are invalid")
+            }
+            val sx = image.width.toFloat() / sourceDimensions[0]
+            val sy = image.height.toFloat() / sourceDimensions[1]
+            val calibration = CameraCalibration(
+                image.width,
+                image.height,
+                focal[0] * sx,
+                focal[1] * sy,
+                principal[0] * sx,
+                principal[1] * sy
+            )
             val anchorRelativeCameraPose = anchor.pose.inverse().compose(frame.camera.pose)
-            currentStore.capture(image, anchorRelativeCameraPose)
+            currentStore.capture(image, anchorRelativeCameraPose, calibration)
+            image = null // capture() owns and closes the Image from this point.
+            lastCaptureAt = now
         } catch (_: Exception) {
-            // ARCore can temporarily have no CPU camera image available.
+            // ARCore can temporarily have no CPU camera image or calibration.
+            try { image?.close() } catch (_: Exception) { }
         }
     }
 

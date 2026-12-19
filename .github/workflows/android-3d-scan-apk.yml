@@ -2,7 +2,7 @@ name: Offline 3D Scanner Android APK
 
 on:
   push:
-    branches: [offline-3d-scan-v1]
+    branches: [offline-3d-scan-v1, offline-3d-scan-v2-surface-mesh]
     paths:
       - 'android-3d-scan/**'
   workflow_dispatch:

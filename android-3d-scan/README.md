@@ -1,81 +1,76 @@
-# Offline 3D Scanner for Android
+# Offline 3D Scanner for Android — v0.3.0 preview
 
 **Target:** Samsung Galaxy A22 / Android 13  
 **Application ID:** `jp.a09848281.offline3dscan`  
-**Source version:** `0.2.0` (red-hatched directional coverage prototype)
+**Branch:** `offline-3d-scan-v2-surface-mesh`  
+**Operation:** offline on-device capture and reconstruction. No network permission or cloud reconstruction.
 
-This is an isolated Android Studio project. It does not replace the existing Typing Vision Lab files in the parent repository.
+## What is included
 
-## Implemented in 0.1.0
+- ARCore camera background and tracked point-cloud preview.
+- Capture of source photos with the corresponding ARCore camera pose and image intrinsics.
+- Bounded asynchronous photo storage. Each JPEG and JSON sidecar is written to a temporary file and committed as a pair.
+- Local CPU multi-view stereo (plane sweep using normalized patch correlation) from the captured views.
+- Triangulated surface mesh, photo-projected UV coordinates per triangle, and a per-vertex photo-colour fallback.
+- 3D model viewer with drag orbit, pinch zoom, original capture-photo textures, and red diagonal hatching on actual reconstructed triangles with insufficient multi-view support.
+- Binary PLY surface export with vertex RGB and a per-face support count.
+- Textured OBJ ZIP export: OBJ face UV coordinates, an MTL material per source photo and reduced JPEG texture images are packed together. Faces with insufficient multi-view support are also placed in a separate OBJ group.
+- Local working files remain in the app's private storage. The app does not upload photos or geometry.
 
-- Native Kotlin Android application.
-- ARCore camera background rendered with OpenGL ES 2.0.
-- Live ARCore tracking state.
-- Low / Standard / High / Maximum point-cloud density limits.
-- Automatic collection and voxel de-duplication of ARCore tracking points.
-- Stable scan-anchor coordinate frame for point-cloud aggregation across frames.
-- Relative camera poses stored in the same scan-anchor coordinate system.
-- Low-rate automatic capture of camera source images with camera poses.
-- Temporary scan data in private internal storage.
-- Manual save after stopping the scan.
-- PLY 1.0 ASCII point-cloud export through Android's document picker.
-- Camera and tracking stop when the app leaves the foreground.
-- No INTERNET permission, backend, telemetry endpoint, or cloud processing.
+## About the red hatching
 
-## Scan coverage guide
+The directional coverage grid is retained as a capture guide, but it is not used as a substitute for surface coverage.
 
-The camera view includes a 24 × 8 directional coverage grid. A red diagonal hatch means that viewing direction has not yet been observed; yellow means one pass; green means a second pass. The grid is relative to the initial camera orientation and updates only while AR tracking is valid.
+During reconstruction, each candidate surface triangle records:
+- which captured photograph it was projected from;
+- its UV coordinates in that photograph;
+- the number of other views that produced a sufficiently strong matching patch.
 
-**This is a viewing-direction coverage aid, not a verified map of missing physical surface polygons.** Without a supported depth source or dense reconstructed mesh, the app cannot truthfully identify every hidden or unobserved surface patch. The coverage snapshot is included in the saved project manifest.
+Faces with fewer than three supporting observations are rendered with red diagonal hatching directly on the 3D surface. The red hatch means **insufficient multi-view evidence**, not a guaranteed physical hole. A completely absent triangle cannot itself be drawn; boundary gaps are a separate mesh-topology condition.
 
-## Important quality limitation
+## Texture representation
 
-The current PLY is a **sparse ARCore visual-tracking feature point cloud**. It is useful for validating tracking and collecting initial scan data, but it is **not** a dense photogrammetry reconstruction, watertight mesh, or textured model. ARCore describes its point cloud as estimated 3D points intended for visualization/debugging, and notes that its characteristics may change between API versions.
+The viewer binds the original key-frame photographs as textures and draws triangles in per-photo batches using the UVs saved for each face. Per-vertex RGB is retained as a fallback and in the PLY export.
 
-Not yet implemented: dense point-cloud fusion, surface reconstruction, texture baking, hole filling, scan history UI, GLB, OBJ mesh, STL, true surface-level coverage heatmap, and guided movement recommendations. This prototype labels its output honestly; it is not yet equivalent to Scaniverse.
+This version does **not** bake all images into one UV atlas. It uses a multi-image UV material representation in the preview renderer. The PLY export contains vertex colours rather than UV/material data. The optional OBJ ZIP carries UV/material data and its reduced source photographs, but it is not a single baked texture atlas.
 
-## ARCore and offline operation
+## Reconstruction limits
 
-Google's supported-device list includes Galaxy A22 and Galaxy A22 5G. Neither is marked as Depth API capable in that list, so this prototype does not assume hardware depth sensing.
+This is an experimental, fully local CPU multi-view stereo implementation, not a substitute for a calibrated industrial scanner or a full Scaniverse-equivalent photogrammetry pipeline.
 
-ARCore runs through the separately installed **Google Play Services for AR** runtime. This app deliberately does not invoke the runtime installation flow and does not request internet permission. The AR runtime must already be installed and usable before switching the phone to airplane mode. If it is missing or disabled, AR tracking cannot start.
+- The depth search currently covers approximately 0.18–3.5 metres from a key frame.
+- It requires at least three usable photos and sufficient camera translation / view overlap.
+- Low-texture walls, repetitive patterns, moving subjects, blur, reflections, transparent materials and strong exposure changes can produce missing or false depth.
+- The mesh is not guaranteed watertight. Red hatching marks low multi-view support; it does not prove the true shape behind a missing region.
+- The maximum number of key frames, image size, depth hypotheses, vertices and faces is capped by the quality profile to protect phone memory.
+- Rendering loads up to ten reduced-size photo textures; a missing photo falls back to vertex colour.
+- Device-specific speed, heat and memory performance on the Galaxy A22 has **not yet been confirmed by a physical-device test**.
 
-The app itself has no network permission. Captured frames, pose sidecars, and PLY data are written to private app storage. Android's document picker is used only when the user explicitly exports a PLY file.
+Galaxy A22 / A22 5G is not assumed to have a supported ARCore Depth API. The reconstruction therefore uses captured RGB views and tracked camera poses rather than claiming hardware depth sensing.
 
 ## Build
 
-Open this folder as an Android Studio project, use JDK 17, and let Gradle resolve the Android Gradle Plugin, Kotlin plugin, and ARCore SDK dependencies on the development computer. Build with **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
+Open this folder as an Android Studio project with JDK 17, or let the repository Actions workflow build the debug APK:
 
-Debug APK output:
-`app/build/outputs/apk/debug/app-debug.apk`
+- Workflow: [Offline 3D Scanner Android APK](https://github.com/a09848281-prog/ta/actions/workflows/android-3d-scan-apk.yml)
+- Artifact name: `offline-3d-scan-debug-apk`
+- Debug output: `app/build/outputs/apk/debug/app-debug.apk`
 
-The first development build needs dependencies in the Gradle cache or downloaded on the development computer. The app's scan workflow itself is designed to run offline.
+The app's scanning and reconstruction pipeline does not require network access. The development computer needs Gradle / Android Gradle Plugin / ARCore dependencies available for the build.
 
-Pushing changes under `android-3d-scan/` to branch `offline-3d-scan-v1` starts the Android GitHub Actions workflow. It uploads the debug APK as the `offline-3d-scan-debug-apk` artifact.
+## Test checklist
 
-## Device test checklist
+1. Install on the exact Galaxy A22 variant and confirm Google Play Services for AR is already installed.
+2. Test in airplane mode after ARCore has been installed and enabled.
+3. Scan a matte, richly textured, stationary object with even lighting.
+4. Capture overlapping photos from several distinct camera positions.
+5. Stop capture; wait until the saved-frame count stops changing.
+6. Build the 3D model, inspect the real surface hatch, orbit the model and pinch to zoom.
+7. Export the surface PLY and open it in a desktop PLY viewer.
+8. Export the textured OBJ ZIP and open the extracted OBJ with its MTL and textures folder in a desktop 3D viewer.
+9. Repeat with a plain surface, a reflective surface, a low-light scene and a longer scan.
+10. Record build duration, peak memory, thermal state, frame count, mesh count and failure reason.
 
-1. Confirm the exact Galaxy A22 variant and Android 13 build.
-2. Confirm Google Play Services for AR is installed before switching to airplane mode.
-3. Launch the app and grant camera permission.
-4. Start a scan and move slowly around a matte, textured object in even lighting.
-5. Confirm tracking remains stable and the point count increases.
-6. Stop the scan and verify that camera usage stops.
-7. Save internally and export `offline_scan.ply`.
-8. Open the PLY in a desktop point-cloud viewer and inspect coordinate continuity.
-9. Repeat in airplane mode while monitoring memory, temperature, and stability.
+## Current verification status
 
-## Next milestones
-
-1. Profile the exact A22 variant and verify ARCore tracking stability.
-2. Improve frame selection with camera pose delta, blur, and overlap checks.
-3. Validate camera calibration and the image/pose dataset.
-4. Add sparse multi-view triangulation and denser point-cloud fusion.
-5. Add surface reconstruction and texture baking with chunked memory limits.
-6. Add GLB / OBJ / PLY / STL exporters and round-trip tests.
-7. Add hole detection / repair while distinguishing observed geometry from inferred geometry.
-8. Add scan history, recovery, and storage quota controls.
-
-## License notes
-
-ARCore is distributed by Google under its applicable SDK terms. Review current ARCore SDK terms and third-party dependency licenses before redistributing modified builds.
+GitHub Actions checks whether the Kotlin project compiles and packages a debug APK. That does not establish that multi-view stereo produces a geometrically accurate model on a physical Galaxy A22. Physical-device validation remains required before calling this a production-quality scanner.
