@@ -86,13 +86,15 @@ class MeshPreviewActivity : Activity() {
                         setEGLContextClientVersion(2)
                         preserveEGLContextOnPause = true
                         setRenderer(newRenderer)
-                        renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                        // A static model needs no permanent render loop; redraw only after camera gestures.
+                        renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                         setOnTouchListener { _, event -> handleTouch(event); true }
                     }
                     surfaceView = view
                     root.addView(view, 1, LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
                     ))
+                    view.requestRender()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
