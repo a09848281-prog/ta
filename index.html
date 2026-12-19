@@ -213,7 +213,7 @@ function drawOverlay(){
   const p=sourceFromNorm(key.x,key.y), px=p.x*canvas.width,py=p.y*canvas.height;
   const size=Math.max(13,canvas.width/50),w=key.wide?canvas.width*.18:size*1.25;
   ctx.fillStyle='rgba(8,27,45,.62)';ctx.strokeStyle='rgba(125,211,252,.65)';ctx.lineWidth=1;
-  ctx.beginPath();ctx.roundRect(px-w/2,py-size*.82,w,size*1.65,4);ctx.fill();ctx.stroke();
+  ctx.beginPath();ctx.rect(px-w/2,py-size*.82,w,size*1.65);ctx.fill();ctx.stroke();
   ctx.fillStyle='#e0f2fe';ctx.font='bold '+Math.max(10,canvas.width/55)+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(key.c===' '?'␣':key.c,px,py);
  });
  taps.forEach((tap,i)=>{const p=sourceFromNorm(tap.correctedCoord.x,tap.correctedCoord.y);const x=p.x*canvas.width,y=p.y*canvas.height;ctx.beginPath();ctx.arc(x,y,Math.max(7,canvas.width/85),0,Math.PI*2);ctx.fillStyle=i===selectedIndex?'#34d399':'#f59e0b';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#081421';ctx.font='bold '+Math.max(10,canvas.width/55)+'px sans-serif';ctx.fillText(String(i+1),x,y+1);});
@@ -420,7 +420,7 @@ $('cornerBtn').addEventListener('click',()=>{cornerMode=true;cornerPoints=[];$('
 $('playPause').addEventListener('click',()=>video.paused?video.play():video.pause());
 $('prevFrame').addEventListener('click',()=>{video.pause();video.currentTime=Math.max(0,video.currentTime-1/(Number($('fpsInput').value)||30));});
 $('nextFrame').addEventListener('click',()=>{video.pause();video.currentTime=Math.min(video.duration,video.currentTime+1/(Number($('fpsInput').value)||30));});
-$('addTap').addEventListener('click',()=>{if(!video.videoWidth)return;const k=currentKeys[0],p=sourceFromNorm(k.x,k.y);addTap(p.x,p.y);});
+$('addTap').addEventListener('click',()=>{if(!video.videoWidth)return;const p=sourceFromNorm(.5,.5);addTap(p.x,p.y);});
 $('timeline').addEventListener('input',e=>{if(video.duration)video.currentTime=video.duration*Number(e.target.value)/1000;});
 $('removeTap').addEventListener('click',()=>{if(selectedIndex<0)return;taps.splice(selectedIndex,1);selectedIndex=taps.length?Math.min(selectedIndex,taps.length-1):-1;updateAffine();refreshAll();});
 $('calibrateBtn').addEventListener('click',()=>{calibrate();$('privacyStatus').textContent='温度スケーリング完了';});
