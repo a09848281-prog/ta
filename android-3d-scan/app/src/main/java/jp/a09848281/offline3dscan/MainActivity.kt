@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.opengl.GLSurfaceView
+import android.widget.FrameLayout
+import android.view.Gravity
 import android.os.Bundle
 import android.view.Surface
 import android.view.View
@@ -23,6 +25,7 @@ import java.io.IOException
 
 class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
+    private lateinit var coverageView: CoverageOverlayView
     private lateinit var renderer: ScanRenderer
     private lateinit var statusText: TextView
     private lateinit var countText: TextView
@@ -95,17 +98,32 @@ class MainActivity : Activity() {
             preserveEGLContextOnPause = true
             renderer = ScanRenderer(
                 displayRotation = { currentDisplayRotation() },
-                statusCallback = { message, points, frames ->
+                statusCallback = { message, points, frames, coverage ->
                     runOnUiThread {
                         statusText.text = message
-                        countText.text = "点群 ${points} 点　/　画像 ${frames} 枚"
+                        countText.text = "点群 ${points} 点　/　画像 ${frames} 枚　/　方向 ${coverage.observedPercent}% 観測"
+                        coverageView.update(coverage)
                     }
                 }
             )
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
-        root.addView(glView, LinearLayout.LayoutParams(
+        val cameraStack = FrameLayout(this)
+        cameraStack.addView(glView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        coverageView = CoverageOverlayView(this)
+        val coverageParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            dp(116),
+            Gravity.TOP
+        ).apply {
+            setMargins(dp(4), dp(4), dp(4), 0)
+        }
+        cameraStack.addView(coverageView, coverageParams)
+        root.addView(cameraStack, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
