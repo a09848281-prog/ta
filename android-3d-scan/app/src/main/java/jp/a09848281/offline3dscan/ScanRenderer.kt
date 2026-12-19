@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 
 class ScanRenderer(
     private val displayRotation: () -> Int,
-    private val statusCallback: (String, Int, Int) -> Unit
+    private val statusCallback: (String, Int, Int, CoverageSnapshot) -> Unit
 ) : GLSurfaceView.Renderer {
     @Volatile private var session: Session? = null
     @Volatile private var store: ScanDataStore? = null
@@ -30,6 +30,7 @@ class ScanRenderer(
 
     private val pointsLock = Any()
     private val points = LinkedHashMap<Voxel, ScanPoint>()
+    private val coverageTracker = CoverageTracker()
     private val statusPending = AtomicBoolean(false)
     private var lastStatusAt = 0L
     private var lastCaptureAt = 0L
@@ -79,8 +80,11 @@ class ScanRenderer(
 
     fun snapshotPoints(): List<ScanPoint> = synchronized(pointsLock) { points.values.toList() }
 
+    fun coverageSnapshot(): CoverageSnapshot = coverageTracker.snapshot()
+
     fun clearPoints() {
         synchronized(pointsLock) { points.clear() }
+        coverageTracker.reset()
         pointVersion++
     }
 
@@ -110,6 +114,7 @@ class ScanRenderer(
                 if (camera.trackingState == TrackingState.TRACKING) {
                     updateMatrices(camera)
                     if (scanActive) {
+                        coverageTracker.observe(camera.pose)
                         collectPointCloud(frame)
                         maybeCaptureSourceFrame(frame)
                     }
@@ -253,7 +258,7 @@ class ScanRenderer(
         val now = SystemClock.elapsedRealtime()
         if (now - lastStatusAt < 350L || !statusPending.compareAndSet(false, true)) return
         lastStatusAt = now
-        statusCallback(text, count, frames)
+        statusCallback(text, count, frames, coverageTracker.snapshot())
         statusPending.set(false)
     }
 
