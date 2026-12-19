@@ -1,17 +1,17 @@
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import { createWorker } from 'tesseract.js';
-import * as ort from 'onnxruntime-web';
+import * as ort from 'onnxruntime-web/wasm';
 
 const BASE = import.meta.env.BASE_URL || '/ta/';
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const state = {
   hand: null, timer: null, lastFrame: -1, lastTimestamp: 0, previous: new Map(),
-  lastTapTime: -1, lastTip: null, audioContext: null, audioSource: null,
+  lastTapTime: -1, lastTapByFinger: new Map(), lastTip: null, audioContext: null, audioSource: null,
   analyser: null, audioData: null, audioBase: 0.006, audioPeak: 0,
   depth: null, depthMap: null, yolo: null, ocr: null, temporalWeights: null,
   temporalKeys: null, enabled: {hand:true,screen:true,depth:true,ocr:true,audio:true,temporal:true,language:true},
-  lastDepthTime: 0, lastYoloTime: 0, processing: false
+  lastDepthTime: 0, lastDepthVideoTime: -1, lastYoloTime: 0, processing: false, running:false, videoFrameCallbackId:null, ocrBusy:false, lastOcrVideoTime:-1
 };
 const statusNames = ['layer1','layer2','layer3','layer4','layer5','layer6','layer7'];
 function status(id, text, kind='idle') {
@@ -54,7 +54,9 @@ function fingertipIds() {
 function emitTap(tip, features, id) {
   const t = video.currentTime || 0;
   if (!getBridge().isInsideKeyboard(tip.x,tip.y)) return;
-  if (t - state.lastTapTime < 0.22) return;
+  const previousTap = state.lastTapByFinger.get(id) ?? -Infinity;
+  if (t - previousTap < 0.085) return;
+  state.lastTapByFinger.set(id,t);
   state.lastTapTime = t;
   state.lastTip = {x:tip.x,y:tip.y,z:tip.z};
   window.dispatchEvent(new CustomEvent('tv:detected-tap', {
@@ -83,12 +85,14 @@ function sampleHands(result, timestampMs) {
         const depthReference = depthAt(.5,.5);
         const depthDelta = state.depthMap ? Math.min(1,Math.abs(depthValue-depthReference)/(Math.abs(depthReference)+1e-4)) : Math.min(1,Math.abs(dz)*30);
         const depthCue = Math.abs(dz) > 0.0035 || depthDelta > 0.12;
-        const likelyTap = (decel || downwardRelease) && prev.speed > 0.22 && tip.y > 0.22 && dt < 0.22;
+        const decelRatio = prev.speed > 1e-4 ? Math.max(0,(prev.speed-speed)/prev.speed) : 0;
+        const impactScore = Math.min(1, decelRatio*.65 + Math.min(1,depthDelta*1.5)*.20 + state.audioPeak*.15);
+        const likelyTap = (decel || downwardRelease) && prev.speed > 0.14 && decelRatio > 0.48 && tip.y > 0.08 && dt < 0.24;
         const features = {
           normX:tip.x, normY:tip.y, flickDx:dx, flickDy:dy,
           speed:Math.min(1,speed/2), depthDelta,
           uiFlashScore:0, audioPeakScore:state.audioPeak,
-          fingerId:tipIndex, handId:handIndex, depthCue:depthCue ? 1 : 0
+          fingerId:tipIndex, handId:handIndex, depthCue:depthCue ? 1 : 0, impactScore
         };
         if (likelyTap) emitTap(tip,features,key);
         state.previous.set(key,{x:tip.x,y:tip.y,z:tip.z,t:timestampMs,vx,vy,speed});
@@ -101,17 +105,19 @@ function sampleHands(result, timestampMs) {
   for (const key of state.previous.keys()) if (!active.has(key)) state.previous.delete(key);
   $('handCount').textContent = String(hands.length);
 }
-async function processFrame() {
+async function processFrame(mediaTime=null) {
   if (!state.hand || video.readyState < 2 || state.processing || video.paused || video.ended) return;
-  if (video.currentTime === state.lastFrame) return;
+  const frameTime = Number.isFinite(mediaTime) ? mediaTime : video.currentTime;
+  if (frameTime === state.lastFrame) return;
   state.processing = true;
   try {
     const timestamp = Math.max(performance.now(), state.lastTimestamp + 1);
     const result = state.hand.detectForVideo(video,timestamp);
     state.lastTimestamp = timestamp;
-    state.lastFrame = video.currentTime;
+    state.lastFrame = frameTime;
     sampleHands(result,timestamp);
-    if (state.depth && timestamp-state.lastDepthTime > 800) {
+    if (state.depth && video.currentTime-state.lastDepthVideoTime > 0.65) {
+      state.lastDepthVideoTime = video.currentTime;
       state.lastDepthTime = timestamp;
       inferDepth(video).catch(e=>{status('layer3','Depth推論失敗','warn');console.warn(e);});
     }
@@ -124,20 +130,96 @@ async function processFrame() {
 async function startAuto() {
   await initHand();
   if (!video || !video.src) throw new Error('先に動画ファイルを読み込んでください。');
-  if (video.paused) throw new Error('動画を再生してから「自動解析開始」を押してください。iPadではモデル初期化後に再生操作が必要です。');
+  if (video.paused) await video.play();
   stopAuto();
+  state.running = true;
   state.lastFrame = -1;
-  const fps = Math.min(12, (navigator.hardwareConcurrency || 4) <= 4 ? 7 : 12);
-  state.timer = setInterval(processFrame, Math.round(1000/fps));
-  progress('自動追跡中 · 最大 ' + fps + ' FPS · 動画は端末内で処理');
+  const onFrame = (now, metadata) => {
+    if (!state.running) return;
+    processFrame(metadata?.mediaTime).catch?.(()=>{});
+    if (state.running && typeof video.requestVideoFrameCallback === 'function') {
+      state.videoFrameCallbackId = video.requestVideoFrameCallback(onFrame);
+    }
+  };
+  if (typeof video.requestVideoFrameCallback === 'function') {
+    state.videoFrameCallbackId = video.requestVideoFrameCallback(onFrame);
+    progress('自動追跡中 · 録画フレーム同期 · 動画は端末内で処理');
+  } else {
+    const fps = Math.min(24, (navigator.hardwareConcurrency || 4) <= 4 ? 12 : 20);
+    state.timer = setInterval(() => processFrame().catch(()=>{}), Math.round(1000/fps));
+    progress('自動追跡中 · 最大 ' + fps + ' FPS · 動画は端末内で処理');
+  }
 }
 function stopAuto() {
+  state.running = false;
   if (state.timer) clearInterval(state.timer);
   state.timer = null;
+  if (state.videoFrameCallbackId !== null && typeof video.cancelVideoFrameCallback === 'function') {
+    video.cancelVideoFrameCallback(state.videoFrameCallbackId);
+  }
+  state.videoFrameCallbackId = null;
   progress('自動追跡を停止しました。');
 }
 
-function detectQuadrilateral() {
+async function seekToVideoTime(target) {
+  const safeTarget=Math.max(0,Math.min(video.duration||target,target));
+  if(Math.abs(video.currentTime-safeTarget)<0.0005){
+    await new Promise(resolve=>requestAnimationFrame(()=>resolve()));
+    return;
+  }
+  await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>{video.removeEventListener('seeked',done);reject(new Error('フレームシークがタイムアウトしました。'));},5000);
+    const done=()=>{clearTimeout(timeout);video.removeEventListener('seeked',done);resolve();};
+    video.addEventListener('seeked',done,{once:true});
+    video.currentTime=safeTarget;
+  });
+}
+async function scanWholeVideo() {
+  if(!video.src||!Number.isFinite(video.duration))throw new Error('先に動画を読み込んでください。');
+  await initHand();
+  stopAuto();
+  const button=$('scanVideo');
+  const oldTime=video.currentTime;
+  const fps=Math.max(5,Math.min(60,Number($('scanFps').value)||15));
+  const total=Math.max(1,Math.ceil(video.duration*fps));
+  const oldText=button.textContent;
+  button.disabled=true;
+  state.previous.clear();
+  state.lastTapByFinger.clear();
+  state.lastFrame=-1;
+  getBridge().resetAutoTaps();
+  progress('全動画のフレーム走査を開始します。');
+  try {
+    video.pause();
+    for(let i=0;i<total;i++){
+      if(!state.scanRunning)break;
+      const t=Math.min(video.duration, i/fps);
+      await seekToVideoTime(t);
+      const timestamp=Math.max(performance.now(),state.lastTimestamp+1);
+      const result=state.hand.detectForVideo(video,timestamp);
+      state.lastTimestamp=timestamp;
+      state.lastFrame=t;
+      sampleHands(result,timestamp);
+      if(state.depth && (i===0 || t-state.lastDepthVideoTime>=1.0)){
+        state.lastDepthVideoTime=t;
+        await inferDepth(video).catch(e=>{status('layer3','Depth推論失敗','warn');console.warn(e);});
+      }
+      if(i%Math.max(1,Math.round(fps/2))===0){
+        progress('動画走査中 · '+(i+1)+' / '+total+' フレーム · '+Math.round((i+1)/total*100)+'%');
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+    }
+    progress('フレーム走査完了 · '+$('autoTapCount').textContent+' 打鍵候補 · '+fps+' FPS設定');
+  } finally {
+    state.scanRunning=false;
+    button.disabled=false;
+    button.textContent=oldText;
+    await seekToVideoTime(oldTime).catch(()=>{});
+    state.previous.clear();
+    state.lastFrame=-1;
+  }
+}
+\nfunction detectQuadrilateral() {
   if (!video.videoWidth) throw new Error('動画を読み込んでください。');
   const w=200,h=Math.max(90,Math.round(200*video.videoHeight/video.videoWidth));
   const c=document.createElement('canvas');c.width=w;c.height=h;
@@ -398,6 +480,8 @@ function bind() {
   $('initAi').addEventListener('click',()=>initializeAll().catch(e=>{progress(e.message);status('layer2','初期化失敗','warn');}));
   $('startAi').addEventListener('click',()=>startAuto().catch(e=>progress(e.message)));
   $('stopAi').addEventListener('click',stopAuto);
+  $('scanVideo').addEventListener('click',()=>{state.scanRunning=true;scanWholeVideo().catch(e=>{state.scanRunning=false;progress('全動画走査エラー: '+e.message);});});
+  $('cancelScan').addEventListener('click',()=>{state.scanRunning=false;progress('走査停止を要求しました。現在のフレーム処理後に停止します。')});
   $('autoQuad').addEventListener('click',()=>{try{detectQuadrilateral();}catch(e){progress(e.message);}});
   $('loadYolo').addEventListener('click',()=>detectDeviceBox().catch(e=>{progress(e.message);status('layer1','YOLO失敗 · 手動補正可能','warn');}));
   $('loadDepth').addEventListener('click',()=>loadDepthModel().then(()=>inferDepth(video)).then(()=>progress('深度推定を実行しました。')).catch(e=>{progress('Depth: '+e.message);status('layer3','Depth読込失敗','warn');}));
