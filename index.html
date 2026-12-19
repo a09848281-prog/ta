@@ -656,6 +656,14 @@ window.TypingVisionBridge = {
   getCurrentKeys:()=>currentKeys.map(k=>({...k})),
   setCorners:(points)=>{corners=points.map(p=>({x:p.x,y:p.y}));updateHomography();drawOverlay();},
   getCorners:()=>((corners||defaultCorners).map(p=>({x:p.x,y:p.y}))),
+  mapVector:(x,y,dx,dy)=>{
+    const p=normFromSource(x,y),q=normFromSource(x+dx,y+dy);
+    return{x:q.x-p.x,y:q.y-p.y};
+  },
+  clearTaps:()=>{
+    taps=[];selectedIndex=-1;affine={a:1,b:0,c:0,d:0,e:1,f:0};headWeights=null;trainingHistory=[];
+    refreshAll();drawLoss();
+  },
   hasCorners:()=>Array.isArray(corners)&&corners.length===4,
   isInsideKeyboard:(x,y)=>{const p=normFromSource(x,y);return p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1;},
   setTapFeatures:(index,features)=>{if(!taps[index])return;taps[index].features={...(taps[index].features||{}),...features};refreshAll();},
