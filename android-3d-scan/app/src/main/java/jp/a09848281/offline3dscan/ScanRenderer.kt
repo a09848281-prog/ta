@@ -5,6 +5,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.SystemClock
+import com.google.ar.core.Anchor
 import com.google.ar.core.Camera
 import com.google.ar.core.Frame
 import com.google.ar.core.Session
@@ -31,6 +32,7 @@ class ScanRenderer(
     private val pointsLock = Any()
     private val points = LinkedHashMap<Voxel, ScanPoint>()
     private val coverageTracker = CoverageTracker()
+    @Volatile private var scanAnchor: Anchor? = null
     private val statusPending = AtomicBoolean(false)
     private var lastStatusAt = 0L
     private var lastCaptureAt = 0L
@@ -45,6 +47,8 @@ class ScanRenderer(
     private val viewMatrix = FloatArray(16)
     private val projectionMatrix = FloatArray(16)
     private val viewProjectionMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    private val anchorModelMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    private val pointMvpMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
     @Volatile private var pointVersion = 0
     private var uploadedPointVersion = -1
     private val textureVertices = floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
@@ -84,6 +88,8 @@ class ScanRenderer(
 
     fun clearPoints() {
         synchronized(pointsLock) { points.clear() }
+        scanAnchor?.detach()
+        scanAnchor = null
         coverageTracker.reset()
         pointVersion++
     }
@@ -114,9 +120,16 @@ class ScanRenderer(
                 if (camera.trackingState == TrackingState.TRACKING) {
                     updateMatrices(camera)
                     if (scanActive) {
-                        coverageTracker.observe(camera.pose)
-                        collectPointCloud(frame)
-                        maybeCaptureSourceFrame(frame)
+                        try {
+                            if (scanAnchor == null) scanAnchor = activeSession.createAnchor(camera.pose)
+                            coverageTracker.observe(camera.pose)
+                            scanAnchor?.let { anchor ->
+                                collectPointCloud(frame, anchor)
+                                maybeCaptureSourceFrame(frame, anchor)
+                            }
+                        } catch (_: Exception) {
+                            publishStatus("スキャン基準点を初期化中", snapshotCount(), store?.frameCount ?: 0)
+                        }
                     }
                     drawPoints()
                     publishStatus("追跡中", snapshotCount(), store?.frameCount ?: 0)
@@ -164,7 +177,7 @@ class ScanRenderer(
         Matrix.multiplyMM(viewProjectionMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
     }
 
-    private fun collectPointCloud(frame: Frame) {
+    private fun collectPointCloud(frame: Frame, anchor: Anchor) {
         try {
             frame.acquirePointCloud().use { cloud ->
                 val data = cloud.points
@@ -177,10 +190,16 @@ class ScanRenderer(
                         val z = data.get()
                         val confidence = data.get()
                         if (confidence < MIN_CONFIDENCE || !x.isFinite() || !y.isFinite() || !z.isFinite()) continue
+                        // Transform this frame's world points into the persistent scan-anchor space.
+                        val local = anchor.pose.inverse().transformPoint(floatArrayOf(x, y, z))
                         val step = quality.voxelSize
-                        val key = Voxel((x / step).roundToInt(), (y / step).roundToInt(), (z / step).roundToInt())
+                        val key = Voxel(
+                            (local[0] / step).roundToInt(),
+                            (local[1] / step).roundToInt(),
+                            (local[2] / step).roundToInt()
+                        )
                         if (!points.containsKey(key)) {
-                            points[key] = ScanPoint(x, y, z, confidence)
+                            points[key] = ScanPoint(local[0], local[1], local[2], confidence)
                             changed = true
                         }
                     }
@@ -192,14 +211,15 @@ class ScanRenderer(
         }
     }
 
-    private fun maybeCaptureSourceFrame(frame: Frame) {
+    private fun maybeCaptureSourceFrame(frame: Frame, anchor: Anchor) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastCaptureAt < quality.captureIntervalMs) return
         lastCaptureAt = now
         val currentStore = store ?: return
         try {
             val image = frame.acquireCameraImage()
-            currentStore.capture(image, frame.camera.pose)
+            val anchorRelativeCameraPose = anchor.pose.inverse().compose(frame.camera.pose)
+            currentStore.capture(image, anchorRelativeCameraPose)
         } catch (_: Exception) {
             // ARCore can temporarily have no CPU camera image available.
         }
@@ -239,7 +259,15 @@ class ScanRenderer(
         val colorHandle = GLES20.glGetUniformLocation(pointProgram, "uColor")
         GLES20.glEnableVertexAttribArray(positionHandle)
         GLES20.glVertexAttribPointer(positionHandle, 3, GLES20.GL_FLOAT, false, 0, buffer)
-        GLES20.glUniformMatrix4fv(matrixHandle, 1, false, viewProjectionMatrix, 0)
+        val anchor = scanAnchor
+        if (anchor != null) {
+            anchor.pose.toMatrix(anchorModelMatrix, 0)
+            Matrix.multiplyMM(pointMvpMatrix, 0, viewProjectionMatrix, 0, anchorModelMatrix, 0)
+        } else {
+            Matrix.setIdentityM(anchorModelMatrix, 0)
+            System.arraycopy(viewProjectionMatrix, 0, pointMvpMatrix, 0, 16)
+        }
+        GLES20.glUniformMatrix4fv(matrixHandle, 1, false, pointMvpMatrix, 0)
         GLES20.glUniform4f(colorHandle, 0.10f, 0.72f, 0.34f, 1f)
         GLES20.glDrawArrays(GLES20.GL_POINTS, 0, pointCount)
         GLES20.glDisableVertexAttribArray(positionHandle)
