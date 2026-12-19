@@ -4,13 +4,13 @@
 
 ## 自動ビルドで同梱するローカルモデル
 
-GitHub Actionsはビルド時にモデルとランタイムをダウンロードし、Pages成果物へ同梱します。ブラウザ実行時のモデル取得先は同じGitHub Pagesオリジンです。
+GitHub Actionsはビルド時にモデルとランタイムをダウンロードし、Pages成果物へ同梱します。ブラウザ実行時のモデル取得先は同じGitHub Pagesオリジンです。不要なWASMバリエーションを除外し、dist全体が100MiBを超える場合はビルドを失敗させます。
 
 - MediaPipe Hand Landmarker Full: 21 landmarks / hand、最大2手、約7.8MB
 - YOLOv8n-seg ONNX: COCO事前学習済みの汎用インスタンスセグメンテーション（AGPL-3.0由来の重み）
 - Depth Anything V2 Small quantized ONNX: 相対深度推定（Smallモデル Apache-2.0）
-- Tesseract.js + eng / jpn traineddata: OCR
-- ONNX Runtime Web: WebGPUが使える環境では優先、非対応環境ではWASM
+- Tesseract.js SIMD-LSTM core + eng / jpn traineddata: OCR（WebAssembly SIMD対応ブラウザ向け）
+- ONNX Runtime Web: GitHub Pages上に同梱したWASM JSEPランタイムで推論（iPad Safari向けにWASM優先）
 - Browser audio onset analysis: Web Audio APIによる局所的な打鍵音アタック検出
 - Temporal calibration head + local character N-gram: 正解ラベルを使ったローカル適応
 
@@ -55,3 +55,10 @@ npm run dev
 - Tesseract.js / core: Apache-2.0. Language data comes from [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast).
 
 The GitHub Actions workflow pins the YOLO model to commit `373a78d20b7065044849fd21a5c4eae618231a50` and validates its SHA-256; the MediaPipe and depth models are also SHA-256 checked. Runtime inference is client-side; model files are included in the published static site.
+
+
+## 軽量配信と互換性
+
+- Pagesの `dist` 全体は100MiB未満をビルド条件にしています。モデルだけでなくWASM・OCR辞書・JSも容量に含めます。
+- ONNX RuntimeはJSEP WASMの必要ファイルだけを配置します。TesseractはSIMD-LSTM coreに絞り、重複するcoreバリエーションを配信しません。
+- SIMDに対応しない古いブラウザではOCR coreが起動しない場合があります。その場合はOCRを使わず、他の解析機能を利用してください。
