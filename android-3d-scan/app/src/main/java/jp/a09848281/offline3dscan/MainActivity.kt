@@ -601,17 +601,21 @@ class MainActivity : Activity() {
         startButton.isEnabled = !scanning && !isSaving && !isBuildingModel
         stopButton.isEnabled = scanning
         saveButton.isEnabled = !scanning && !isSaving && !isBuildingModel && currentStore != null && !projectSaved
-        exportButton.isEnabled = !scanning && renderer.snapshotPoints().isNotEmpty()
+        exportButton.isEnabled = !scanning && !isSaving && !isBuildingModel && renderer.snapshotPoints().isNotEmpty()
         discardButton.isEnabled = !scanning && !isSaving && !isBuildingModel && currentStore != null && !projectSaved
         qualitySpinner.isEnabled = !scanning && !isSaving && !isBuildingModel
         buildModelButton.isEnabled = !scanning && !isSaving && currentStore != null &&
             (currentStore?.frameCount ?: 0) >= 3
         viewModelButton.isEnabled = builtPreviewFile?.isFile == true ||
             currentStore?.let { java.io.File(it.rootDir, "mesh_preview.bin").isFile } == true
-        exportMeshButton.isEnabled = !isSaving && builtPlyFile?.isFile == true ||
-            currentStore?.let { java.io.File(it.rootDir, "surface_mesh.ply").isFile } == true
-        exportTexturedObjButton.isEnabled = !isSaving && builtPreviewFile?.isFile == true ||
-            currentStore?.let { java.io.File(it.rootDir, "mesh_preview.bin").isFile } == true
+        exportMeshButton.isEnabled = !isSaving && !isBuildingModel && (
+            builtPlyFile?.isFile == true ||
+                currentStore?.let { java.io.File(it.rootDir, "surface_mesh.ply").isFile } == true
+            )
+        exportTexturedObjButton.isEnabled = !isSaving && !isBuildingModel && (
+            builtPreviewFile?.isFile == true ||
+                currentStore?.let { java.io.File(it.rootDir, "mesh_preview.bin").isFile } == true
+            )
     }
 
     private fun currentDisplayRotation(): Int = when (windowManager.defaultDisplay.rotation) {
