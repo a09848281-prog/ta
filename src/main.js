@@ -229,18 +229,7 @@ async function scanWholeVideo() {
   $('simpleStart').disabled=true;$('videoFile').disabled=true;
   $('simpleVideoStatus').textContent='解析中…';
   const oldRate=video.playbackRate||1;
-  video.currentTime=0;
-  video.playbackRate=.25;
-  // Start playback synchronously from the user gesture so iPad Safari authorizes it.
-  const playbackPromise=video.play();
-  const audioPromise=startAudio().catch(error=>{status('layer5','音声解析なし','warn');console.warn(error);});
-  try{await playbackPromise;}catch(error){state.scanRunning=false;state.cancelScan=null;$('simpleStart').disabled=!video.src;throw error;}
-  if(!state.scanRunning){state.cancelScan=null;return;}
-  try{await initHand();}catch(error){state.scanRunning=false;state.cancelScan=null;$('simpleStart').disabled=!video.src;throw error;}
-  if(!state.scanRunning){state.cancelScan=null;return;}
-  state.analysisComplete=false;
-  state.analysisError=null;
-  state.framesScanned=0;
+  video.pause();
   state.previous.clear();
   state.pendingFlicks.clear();
   state.lastTapByFinger.clear();
@@ -250,157 +239,90 @@ async function scanWholeVideo() {
   state.audioOnsets=[];state.lastAudioOnsetTime=-1;state.ocrChangeScore=0;state.lastOcrText='';
   getBridge().clearTaps?.();
   getBridge().resetAutoTaps();
-
-  // Choose a keyboard layout from the detected screen shape, not a manual setting.
-  const portrait=video.videoHeight>video.videoWidth*1.08;
-  $('simpleStart').disabled=true;
-  $('simpleReset').disabled=false;
-  $('simpleResultsButton').disabled=true;
-  $('simpleResults').hidden=true;
-  progress('映像を確認し、キーボード領域を自動推定しています…');
-
-  const defaultQuad=[{x:.06,y:.36},{x:.94,y:.36},{x:.94,y:.96},{x:.06,y:.96}];
-  // Try the whole-device outline first. If it is ambiguous, use the lower screen region.
-  if(portrait){
-    try{await detectDeviceBox();}catch(error){console.warn('端末外形の自動検出をスキップ:',error.message);}
-  }
-  if(!state.scanRunning)return;
-  let detectedRegion=getBridge().hasCorners();
-  if(!detectedRegion){
-    try{detectQuadrilateral();detectedRegion=getBridge().hasCorners();}
-    catch(error){getBridge().setCorners(defaultQuad);detectedRegion=false;}
-  }
-  if(!detectedRegion)getBridge().setCorners(defaultQuad);
-  const autoQuad=getBridge().getCorners?.()||defaultQuad;
-  const screenW=Math.hypot((autoQuad[1].x-autoQuad[0].x)*video.videoWidth,(autoQuad[1].y-autoQuad[0].y)*video.videoHeight);
-  const screenH=Math.hypot((autoQuad[3].x-autoQuad[0].x)*video.videoWidth,(autoQuad[3].y-autoQuad[0].y)*video.videoHeight);
-  const screenAspect=screenW/Math.max(1,screenH);
-  const autoDevice=detectedRegion
-    ? (screenAspect<.72?'phone-flick':screenAspect>1.22?'ipad-qwerty-landscape':'ipad-qwerty-portrait')
-    : (portrait?'phone-flick':'ipad-qwerty-landscape');
-  $('device').value=autoDevice;
-  $('device').dispatchEvent(new Event('change'));
-  if(detectedRegion){
-    // The detector finds the whole device screen. The software keyboard usually occupies its lower portion.
-    const lerp=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
-    const leftTop=lerp(autoQuad[0],autoQuad[3],.53);
-    const rightTop=lerp(autoQuad[1],autoQuad[2],.53);
-    getBridge().setCorners([leftTop,rightTop,autoQuad[2],autoQuad[3]]);
-  }
-
-  // The model assets are already on-device. Create only one heavy ONNX session at a time.
-  if(state.yolo){try{state.yolo.release();}catch{}state.yolo=null;}
-  if(state.enabled.depth){
-    try{await loadDepthModel();}catch(error){status('layer3','深度モデル利用不可','warn');console.warn(error);}
-  }
-  if(!state.scanRunning){state.cancelScan=null;return;}
-  await audioPromise;
-  state.previous.clear();
-  state.pendingFlicks.clear();
-  state.lastTapByFinger.clear();
-  const duration=video.duration;
-  await seekToVideoTime(0);
-  let playbackForScan=true;
-  if(video.paused||video.ended){
-    try{await video.play();}catch(error){playbackForScan=false;console.warn('playback scan unavailable, using accurate seek fallback',error);}
-  }
-  state.lastDepthVideoTime=-1;
-  state.lastOcrVideoTime=-1;
-  progress('解析中です。映像をゆっくり全フレーム走査しています。');
-
-  const updateStatus=()=>{
-    const pct=duration>0?Math.min(100,Math.round(video.currentTime/duration*100)):0;
-    progress('動画を解析中… '+pct+'% ／ '+state.framesScanned.toLocaleString()+' フレーム ／ '+$('autoTapCount').textContent+' 打鍵候補');
-  };
-
-  const processOneFrame=(mediaTime)=>{
-    if(!state.hand||!Number.isFinite(mediaTime))return;
-    const stamp=Math.max(mediaTime*1000,state.lastTimestamp+0.01);
-    const result=state.hand.detectForVideo(video,stamp);
-    state.lastTimestamp=stamp;
-    state.lastFrame=mediaTime;
-    sampleHands(result,stamp);
-    state.framesScanned++;
-  };
-
-  const pauseForModel=async(fn)=>{
-    const wasPlaying=!video.paused;
-    if(wasPlaying)video.pause();
-    try{await fn();}finally{if(state.scanRunning&&wasPlaying)await video.play().catch(()=>{});}
-  };
-
-  try{
-    if(typeof video.requestVideoFrameCallback==='function'&&playbackForScan){
-      await new Promise((resolve,reject)=>{
-        let finished=false;
-        const finish=(error=null)=>{
-          if(finished)return;
-          finished=true;
-          video.removeEventListener('ended',onEnded);
-          state.cancelScan=null;
-          if(error)reject(error);else resolve();
-        };
-        state.cancelScan=()=>finish();
-        const onEnded=()=>finish();
-        video.addEventListener('ended',onEnded,{once:true});
-        const onFrame=async(now,metadata)=>{
-          if(finished)return;
-          if(!state.scanRunning){finish();return;}
-          try{
-            const mediaTime=Number(metadata?.mediaTime??video.currentTime);
-            if(mediaTime>state.lastFrame+.0005){
-              processOneFrame(mediaTime);
-              if(state.depth && mediaTime-state.lastDepthVideoTime>=1.5){
-                state.lastDepthVideoTime=mediaTime;
-                await pauseForModel(()=>inferDepth(video));
-              }
-              if(state.ocr && mediaTime-state.lastOcrVideoTime>=4.0){
-                state.lastOcrVideoTime=mediaTime;
-                await pauseForModel(()=>runOcr());
-              }
-              if(state.framesScanned%10===0)updateStatus();
-            }
-            if(mediaTime>=duration-.025||video.ended){finish();return;}
-            if(state.scanRunning)state.videoFrameCallbackId=video.requestVideoFrameCallback(onFrame);
-            else finish();
-          }catch(error){finish(error);}
-        };
-        state.videoFrameCallbackId=video.requestVideoFrameCallback(onFrame);
-        video.play().catch(finish);
-      });
-    }else{
-      // Compatibility fallback: frame stepping is slower but does not require continuous playback.
-      video.pause();
-      const fps=30,total=Math.max(1,Math.ceil(duration*fps));
-      for(let i=0;i<total&&state.scanRunning;i++){
-        const t=Math.min(duration,i/fps);
-        await seekToVideoTime(t);
-        processOneFrame(t);
-        if(state.depth&&t-state.lastDepthVideoTime>=1.5){state.lastDepthVideoTime=t;await inferDepth(video).catch(()=>{});}
-        if(i%10===0){updateStatus();await new Promise(resolve=>setTimeout(resolve,0));}
+  try {
+    const portrait=video.videoHeight>video.videoWidth*1.08;
+    const defaultQuad=[{x:.06,y:.36},{x:.94,y:.36},{x:.94,y:.96},{x:.06,y:.96}];
+    let detectedRegion=false;
+    if(portrait){
+      try{await detectDeviceBox();detectedRegion=getBridge().hasCorners();}
+      catch(error){console.warn('端末外形の自動検出をスキップ:',error.message);}
+    }
+    if(!detectedRegion){
+      try{detectQuadrilateral();detectedRegion=getBridge().hasCorners();}
+      catch(error){getBridge().setCorners(defaultQuad);detectedRegion=false;}
+    }
+    if(!detectedRegion)getBridge().setCorners(defaultQuad);
+    const quad=getBridge().getCorners?.()||defaultQuad;
+    const screenW=Math.hypot((quad[1].x-quad[0].x)*video.videoWidth,(quad[1].y-quad[0].y)*video.videoHeight);
+    const screenH=Math.hypot((quad[3].x-quad[0].x)*video.videoWidth,(quad[3].y-quad[0].y)*video.videoHeight);
+    const ratio=screenW/Math.max(1,screenH);
+    const device=detectedRegion?(ratio<.72?'phone-flick':ratio>1.22?'ipad-qwerty-landscape':'ipad-qwerty-portrait'):(portrait?'phone-flick':'ipad-qwerty-landscape');
+    $('device').value=device;$('device').dispatchEvent(new Event('change'));
+    if(detectedRegion){
+      const lerp=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+      getBridge().setCorners([lerp(quad[0],quad[3],.53),lerp(quad[1],quad[2],.53),quad[2],quad[3]]);
+    }
+    if(state.yolo){try{state.yolo.release();}catch{}state.yolo=null;}
+    if(state.enabled.depth){
+      try{await loadDepthModel();}
+      catch(error){status('layer3','深度モデル利用不可','warn');console.warn(error);}
+    }
+    await initHand();
+    const duration=video.duration;
+    const fps=60;
+    const total=Math.max(1,Math.ceil(duration*fps));
+    await seekToVideoTime(0);
+    state.lastFrame=-1;
+    progress('全フレームを細かく確認しています。動画の長さに応じて時間がかかります。');
+    for(let i=0;i<total;i++){
+      if(!state.scanRunning)break;
+      const target=Math.min(duration,i/fps);
+      await seekToVideoTime(target);
+      if(!state.scanRunning)break;
+      const actualTime=Number(video.currentTime);
+      if(!Number.isFinite(actualTime)||actualTime<=state.lastFrame+.0004)continue;
+      const stamp=Math.max(actualTime*1000,state.lastTimestamp+.01);
+      const result=state.hand.detectForVideo(video,stamp);
+      state.lastTimestamp=stamp;
+      state.lastFrame=actualTime;
+      sampleHands(result,stamp);
+      state.framesScanned++;
+      if(state.depth&&(i===0||actualTime-state.lastDepthVideoTime>=1.0)){
+        state.lastDepthVideoTime=actualTime;
+        await inferDepth(video).catch(error=>{status('layer3','深度推定を省略','warn');console.warn(error);});
+      }
+      if(state.ocr&&i>0&&i%(fps*2)===0){
+        state.lastOcrVideoTime=actualTime;
+        await runOcr().catch(error=>{status('layer4','OCR補助を省略','warn');console.warn(error);});
+      }
+      if(i%30===0){
+        const pct=Math.min(100,Math.round((i+1)/total*100));
+        progress('動画を解析中… '+pct+'% ／ '+state.framesScanned.toLocaleString()+' フレーム ／ '+$('autoTapCount').textContent+' 打鍵候補');
+        await new Promise(resolve=>setTimeout(resolve,0));
       }
     }
-    state.analysisComplete=true;
-    video.pause();
-    progress('解析完了。 '+$('autoTapCount').textContent+' 回の打鍵候補を検出しました。「結果」を押してください。');
-    $('simpleVideoStatus').textContent='解析完了';
-    getBridge().renderResults();
-    $('simpleResultsButton').disabled=false;
-    status('layer2','動画解析完了','ok');
+    state.analysisComplete=state.scanRunning;
+    if(state.analysisComplete){
+      progress('解析完了。 '+$('autoTapCount').textContent+' 回の打鍵候補を検出しました。「結果」を押してください。');
+      $('simpleVideoStatus').textContent='解析完了';
+      getBridge().renderResults();
+      $('simpleResultsButton').disabled=false;
+      status('layer2','動画解析完了','ok');
+    }else{
+      progress('解析を停止しました。途中までの結果は「結果」から確認できます。');
+      if(taps.length){getBridge().renderResults();$('simpleResultsButton').disabled=false;}
+    }
   }catch(error){
     state.analysisError=error.message;
     progress('解析を完了できませんでした: '+error.message);
     console.error(error);
   }finally{
     state.scanRunning=false;
-    if(state.videoFrameCallbackId!==null&&typeof video.cancelVideoFrameCallback==='function'){
-      try{video.cancelVideoFrameCallback(state.videoFrameCallbackId);}catch{}
-    }
-    state.videoFrameCallbackId=null;
     state.cancelScan=null;
     video.pause();
     video.playbackRate=oldRate;
-    stopAudio();
+    if(state.depth){try{state.depth.release();}catch{}state.depth=null;state.depthMap=null;}
+    if(state.yolo){try{state.yolo.release();}catch{}state.yolo=null;}
     state.previous.clear();
     state.pendingFlicks.clear();
     state.lastFrame=-1;
