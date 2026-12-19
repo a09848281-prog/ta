@@ -1,7 +1,4 @@
-import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
-import { createWorker } from 'tesseract.js';
-import * as ort from 'onnxruntime-web/wasm';
-
+let visionModule=null, tesseractModule=null, ortModule=null;
 const BASE = import.meta.env.BASE_URL || '/ta/';
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -30,6 +27,8 @@ function chooseDelegate() { return 'CPU'; } // iPad SafariはWebGPU非対応の�
 
 async function initHand() {
   if (state.hand) return state.hand;
+  visionModule ||= await import('@mediapipe/tasks-vision');
+  const {FilesetResolver,HandLandmarker}=visionModule;
   progress('MediaPipe WASMと手ランドマークモデルを読み込み中…');
   const vision = await FilesetResolver.forVisionTasks(localPath('vendor/mediapipe/wasm'));
   const options = {
@@ -284,10 +283,11 @@ function detectQuadrilateral() {
   progress('輪郭候補を映像に重ねました。キー領域に合うよう4隅を確認してください。');
 }
 
-function getOrt() {
-  // WASM-only import; a single thread is safer on memory-constrained tablets.
-  ort.env.wasm.numThreads = 1;
-  return ort;
+async function getOrt() {
+  ortModule ||= await import('onnxruntime-web/wasm');
+  ortModule.env.wasm.numThreads = 1;
+  state.ort=ortModule;
+  return ortModule;
 }
 function imageTensor(source,size,mean=[.485,.456,.406],std=[.229,.224,.225]) {
   const c=document.createElement('canvas');c.width=size;c.height=size;
@@ -315,7 +315,7 @@ function staticDimension(value,fallback){const n=Number(value);return Number.isF
 async function loadDepthModel(file=null) {
   if(state.depth)return state.depth;
   progress('Depth Anything V2 Smallを展開・ロード中（メモリに注意）…');
-  const runtime=getOrt();
+  const runtime=await getOrt();
   const modelData=file?new Uint8Array(await file.arrayBuffer()):await loadCompressedModel(localPath('models/depth-anything-v2-small-quantized.onnx.gz'));
   state.depth=await runtime.InferenceSession.create(modelData,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
   status('layer3','Depth Anything V2 Small · 読込済み','ok');
@@ -356,7 +356,8 @@ async function loadYolo() {
   if(state.yolo)return state.yolo;
   progress('YOLOv8n-seg ONNXを読み込み中…');
   const modelData=await loadCompressedModel(localPath('models/yolov8n-seg.onnx.gz'));
-  state.yolo=await getOrt().InferenceSession.create(modelData,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+  const runtime=await getOrt();
+  state.yolo=await runtime.InferenceSession.create(modelData,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
   status('layer1','YOLOv8n-seg · 読込済み','ok');
   return state.yolo;
 }
@@ -387,7 +388,8 @@ async function detectDeviceBox() {
 async function loadOcr() {
   if(state.ocr)return state.ocr;
   progress('Tesseract eng+jpnのWASMと辞書を読み込み中…');
-  state.ocr=await createWorker('eng+jpn',1,{
+  tesseractModule ||= await import('tesseract.js');
+  state.ocr=await tesseractModule.createWorker('eng+jpn',1,{
     workerPath:localPath('vendor/tesseract/worker.min.js'),
     langPath:localPath('lang'),
     corePath:localPath('vendor/tesseract/'),
