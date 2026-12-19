@@ -60,7 +60,7 @@ function emitTap(tip, features, id) {
   state.lastTapTime = t;
   state.lastTip = {x:tip.x,y:tip.y,z:tip.z};
   window.dispatchEvent(new CustomEvent('tv:detected-tap', {
-    detail: {x:tip.x,y:tip.y,time:t,source:'MediaPipe',features:{...features,fingerId:id}}
+    detail: {x:tip.x,y:tip.y,time:t,source:'MediaPipe',features:{...features,fingerKey:id}}
   }));
   $('autoTapCount').textContent = String(Number($('autoTapCount').textContent || 0) + 1);
 }
@@ -86,6 +86,13 @@ function sampleHands(result, timestampMs) {
   const ids = fingertipIds();
   const active = new Set();
   const hands = result.landmarks || [];
+  let depthReference=0;
+  if(state.depthMap){
+    const quad=getBridge().getCorners?.()||[];
+    const refs=quad.map(p=>depthAt(p.x,p.y)).filter(Number.isFinite).sort((a,b)=>a-b);
+    if(refs.length)depthReference=refs[Math.floor(refs.length/2)];
+    else depthReference=depthAt(.5,.5);
+  }
   hands.forEach((landmarks, handIndex) => {
     ids.forEach((tipIndex) => {
       const tip = landmarks[tipIndex];
@@ -101,7 +108,6 @@ function sampleHands(result, timestampMs) {
         const decel = prev.speed > 0.22 && speed < Math.max(0.055, prev.speed * 0.28);
         const downwardRelease = prev.vy > 0.16 && vy < Math.max(0.035, prev.vy * 0.25);
               const depthValue = depthAt(tip.x,tip.y);
-        const depthReference = depthAt(.5,.5);
         const depthDelta = state.depthMap ? Math.min(1,Math.abs(depthValue-depthReference)/(Math.abs(depthReference)+1e-4)) : Math.min(1,Math.abs(dz)*30);
         const depthCue = Math.abs(dz) > 0.0035 || depthDelta > 0.12;
         const uiFlashScore = prev.patch!==null && patch!==null ? Math.min(1,Math.abs(patch-prev.patch)/40) : 0;
@@ -516,7 +522,7 @@ function languageSuggestions() {
   if(!state.enabled.language){$('ngramOutput').textContent='文脈候補はOFFです。設定をONにしてください。';return;}\n  if(!input){$('ngramOutput').textContent='入力候補がありません。打鍵候補または正解ラベルを記録してください。';return;}
   const isJapanese=$('language').value==='ja';
   if(isJapanese){
-    const kana=romajiToKana(input);
+    const kana=/[ぁ-んァ-ヶ]/.test(input)?input:romajiToKana(input);
     const words=['こんにちは','ありがとう','おはよう','こんばんは','すみません','お願いします','おねがい','にほんご','えいご','きょう','あした','きのう','でんわ','すまほ','きーぼーど','しゃしん','どうが','かめら','せってい','じょうほう','じかん','てすと','たいぴんぐ','あいぱっど','あいふぉん','がめん','もじ','入力','文字','映像','画面'];
     const scored=words.map(word=>({word,score:ngramScore(kana,word)})).sort((a,b)=>b.score-a.score).slice(0,6);
     $('ngramOutput').textContent='ローマ字: '+input+' → かな: '+(kana||'（変換途中）')+'\n候補: '+scored.map(x=>x.word).join(' · ')+'\n※内蔵ローカル語彙による補助候補です。';
@@ -529,7 +535,7 @@ function languageSuggestions() {
 function vectorFor(tap) {
   const p=tap.correctedCoord||tap.rawCoord||{x:.5,y:.5};
   const f=tap.features||{};
-  return [p.x,p.y,Number(f.flickDx)||0,Number(f.flickDy)||0,Number(f.depthDelta)||0,Number(f.uiFlashScore)||0,Number(f.audioPeakScore)||0,1];
+  return [p.x,p.y,Number(f.flickDx)||0,Number(f.flickDy)||0,Number(f.depthDelta)||0,Number(f.uiFlashScore)||0,Number(f.audioPeakScore)||0,Number(f.impactScore)||0,Number(f.speed)||0,(Number(f.fingerId)||0)/20,(Number(f.handId)||0),$('language').value==='ja'?1:0,1];
 }
 function softmax(v) {
   const mx=Math.max(...v),e=v.map(x=>Math.exp(x-mx)),s=e.reduce((a,b)=>a+b,0)||1;
@@ -539,7 +545,7 @@ function trainTemporal() {
   const bridge=getBridge(),taps=bridge.getTaps(),keys=bridge.getCurrentKeys();
   const samples=taps.filter(t=>t.groundTruth&&keys.some(k=>k.c===t.groundTruth));
   if(samples.length<3)throw new Error('時系列補正には正解ラベルが3件以上必要です。');
-  const C=keys.length,D=8,previous=bridge.getTemporalState?.(),weights=(previous?.weights&&JSON.stringify(previous.keys)===JSON.stringify(keys.map(k=>k.c)))?previous.weights.map(row=>row.slice()):Array.from({length:C},()=>Array(D).fill(0));
+  const C=keys.length,D=14,previous=bridge.getTemporalState?.(),weights=(previous?.weights&&previous.weights[0]?.length===D&&JSON.stringify(previous.keys)===JSON.stringify(keys.map(k=>k.c)))?previous.weights.map(row=>row.slice()):Array.from({length:C},()=>Array(D).fill(0));
   let history=[];
   for(let epoch=0;epoch<40;epoch++){
     let loss=0,correct=0;
