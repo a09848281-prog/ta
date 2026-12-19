@@ -120,7 +120,7 @@ async function processFrame() {
 async function startAuto() {
   await initHand();
   if (!video || !video.src) throw new Error('先に動画ファイルを読み込んでください。');
-  if (video.paused) await video.play();
+  if (video.paused) throw new Error('動画を再生してから「自動解析開始」を押してください。iPadではモデル初期化後に再生操作が必要です。');
   stopAuto();
   state.lastFrame = -1;
   const fps = Math.min(12, (navigator.hardwareConcurrency || 4) <= 4 ? 7 : 12);
@@ -204,6 +204,19 @@ function depthAt(x,y) {
   const xx=Math.max(0,Math.min(w-1,Math.round(x*(w-1)))),yy=Math.max(0,Math.min(h-1,Math.round(y*(h-1))));
   return Number(state.depthMap.data[yy*w+xx])||0;
 }
+
+function imageTensorRect(source,width,height,mean=[0,0,0],std=[1,1,1]) {
+  const c=document.createElement('canvas');c.width=width;c.height=height;
+  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(source,0,0,width,height);
+  const im=g.getImageData(0,0,width,height).data, area=width*height, data=new Float32Array(3*area);
+  for(let i=0;i<area;i++){
+    data[i]=(im[i*4]/255-mean[0])/std[0];
+    data[area+i]=(im[i*4+1]/255-mean[1])/std[1];
+    data[2*area+i]=(im[i*4+2]/255-mean[2])/std[2];
+  }
+  return new ort.Tensor('float32',data,[1,3,height,width]);
+}
+
 async function loadYolo() {
   if(state.yolo)return state.yolo;
   progress('YOLOv8n-seg ONNXを読み込み中…');
@@ -213,8 +226,8 @@ async function loadYolo() {
 }
 async function detectDeviceBox() {
   if(!video.videoWidth)throw new Error('動画を先に読み込んでください。');
-  const session=await loadYolo(),name=session.inputNames[0],dims=session.inputMetadata?.[name]?.dimensions||[1,3,640,640],size=Number(dims.at(-1))||640;
-  const tensor=imageTensor(video,size,[0,0,0],[1,1,1]);
+  const session=await loadYolo(),name=session.inputNames[0],dims=session.inputMetadata?.[name]?.dimensions||[1,3,480,640],height=Number(dims.at(-2))||480,width=Number(dims.at(-1))||640;
+  const tensor=imageTensorRect(video,width,height,[0,0,0],[1,1,1]);
   const out=await session.run({[name]:tensor}),pred=out[session.outputNames[0]];
   const shape=pred.dims,channelsFirst=shape.length===3 && shape[1]<shape[2];
   const channels=channelsFirst?shape[1]:shape[2],anchors=channelsFirst?shape[2]:shape[1];
@@ -228,8 +241,8 @@ async function detectDeviceBox() {
     if(!best||score>best.score)best={score,cx,cy,bw,bh};
   }
   if(!best)throw new Error('YOLOはCOCOのcell phoneクラスを見つけませんでした。iPadや斜め映像では手動4隅指定を使ってください。');
-  const x0=Math.max(0,(best.cx-best.bw/2)/size),y0=Math.max(0,(best.cy-best.bh/2)/size);
-  const x1=Math.min(1,(best.cx+best.bw/2)/size),y1=Math.min(1,(best.cy+best.bh/2)/size);
+  const x0=Math.max(0,(best.cx-best.bw/2)/width),y0=Math.max(0,(best.cy-best.bh/2)/height);
+  const x1=Math.min(1,(best.cx+best.bw/2)/width),y1=Math.min(1,(best.cy+best.bh/2)/height);
   getBridge().setCorners([{x:x0,y:y0},{x:x1,y:y0},{x:x1,y:y1},{x:x0,y:y1}]);
   status('layer1','端末候補検出 '+(best.score*100).toFixed(0)+'% · 要キー領域調整','warn');
   progress('端末外形を検出しました。端末外形とキーボード領域は異なるため、枠の微調整をしてください。');
