@@ -2,31 +2,53 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const root = process.cwd();
-async function copyDir(source, destination, filter = () => true) {
+
+async function copySelected(source, destination, predicate) {
   await fs.mkdir(destination, { recursive: true });
   let entries;
-  try { entries = await fs.readdir(source, { withFileTypes: true }); }
-  catch (error) { throw new Error(`Missing dependency asset directory: ${source} (${error.message})`); }
+  try {
+    entries = await fs.readdir(source, { withFileTypes: true });
+  } catch (error) {
+    throw new Error(`Missing dependency assets: ${source} (${error.message})`);
+  }
   for (const entry of entries) {
     const from = path.join(source, entry.name);
     const to = path.join(destination, entry.name);
     if (entry.isDirectory()) {
-      await copyDir(from, to, filter);
-    } else if (filter(entry.name)) {
+      await copySelected(from, to, predicate);
+    } else if (predicate(entry.name, from)) {
       await fs.copyFile(from, to);
     }
   }
 }
-const mpSource = path.join(root, 'node_modules/@mediapipe/tasks-vision/wasm');
-const ortSource = path.join(root, 'node_modules/onnxruntime-web/dist');
-const tessWorker = path.join(root, 'node_modules/tesseract.js/dist/worker.min.js');
-const tessCore = path.join(root, 'node_modules/tesseract.js-core');
 
-await copyDir(mpSource, path.join(root, 'public/vendor/mediapipe/wasm'));
-await copyDir(ortSource, path.join(root, 'public/vendor/ort'),
-  name => name.endsWith('.wasm') || name.endsWith('.mjs'));
-await fs.mkdir(path.join(root, 'public/vendor/tesseract'), { recursive: true });
-await fs.copyFile(tessWorker, path.join(root, 'public/vendor/tesseract/worker.min.js'));
-await copyDir(tessCore, path.join(root, 'public/vendor/tesseract'),
-  name => name.endsWith('.wasm') || name.endsWith('.js'));
-console.log('Local MediaPipe, ONNX Runtime and Tesseract assets copied.');
+// MediaPipe requires the matching .mjs + .wasm runtime pair(s).
+await copySelected(
+  path.join(root, 'node_modules/@mediapipe/tasks-vision/wasm'),
+  path.join(root, 'public/vendor/mediapipe/wasm'),
+  name => name.endsWith('.wasm') || name.endsWith('.mjs')
+);
+
+// ONNX Runtime: browser build is the JSEP variant selected by the package's
+// ESM entry. Keep only its module and matching WASM binary.
+const ortSource = path.join(root, 'node_modules/onnxruntime-web/dist');
+const ortTarget = path.join(root, 'public/vendor/ort');
+await fs.mkdir(ortTarget, { recursive: true });
+for (const name of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) {
+  await fs.copyFile(path.join(ortSource, name), path.join(ortTarget, name));
+}
+
+// Tesseract: the app targets modern iOS/iPadOS Safari with WebAssembly SIMD.
+// Keep only the SIMD LSTM core and its worker; do not ship six duplicate cores.
+const tessTarget = path.join(root, 'public/vendor/tesseract');
+await fs.mkdir(tessTarget, { recursive: true });
+await fs.copyFile(
+  path.join(root, 'node_modules/tesseract.js/dist/worker.min.js'),
+  path.join(tessTarget, 'worker.min.js')
+);
+const tessCore = path.join(root, 'node_modules/tesseract.js-core');
+for (const name of ['tesseract-core-simd-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm']) {
+  await fs.copyFile(path.join(tessCore, name), path.join(tessTarget, name));
+}
+
+console.log('Selected local runtimes copied: MediaPipe, ONNX Runtime WASM JSEP, Tesseract SIMD-LSTM.');
