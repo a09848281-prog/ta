@@ -137,7 +137,10 @@ class ScanDataStore(context: Context) {
 
     /** Waits until all previously queued image writes have finished. Call from a worker thread. */
     fun awaitIdle(timeoutSeconds: Long = 45) {
-        check(!closed || pendingCount.get() == 0) { "保存キューが終了しています" }
+        if (closed) {
+            check(pendingCount.get() == 0) { "保存キューが終了していません" }
+            return
+        }
         io.submit { }.get(timeoutSeconds, TimeUnit.SECONDS)
     }
 
