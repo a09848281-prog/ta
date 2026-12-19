@@ -62,7 +62,7 @@ input[type=checkbox]{accent-color:#38bdf8}
       <option value="ipad-qwerty-portrait">iPad：フルQWERTY（縦向き）</option>
       <option value="ipad-split">iPad：分割 / フローティング</option>
     </select></div>
-    <div class="field"><label for="fpsInput">撮影FPS（メタデータから確認できる場合は補正）</label><input id="fpsInput" type="number" min="1" max="240" value="60"></div>
+    <div class="field"><label for="fpsInput">動画FPS（フレーム送り用の設定値）</label><input id="fpsInput" type="number" min="1" max="240" value="60"></div>
     <div class="row"><span id="fpsBadge" class="pill">60 FPS 設定</span><span id="fingerBadge" class="pill">親指モード</span></div>
     <div class="divider"></div>
     <h2>キーボード領域</h2>
@@ -223,8 +223,9 @@ function drawOverlay(){
 function setStageSize(){
  if(!video.videoWidth)return;
  canvas.width=video.videoWidth;canvas.height=video.videoHeight;
- stage.style.aspectRatio=video.videoWidth+'/'+video.videoHeight;
- stage.style.maxHeight='62vh';drawOverlay();
+ const ratio=video.videoWidth/video.videoHeight, maxW=stage.parentElement.clientWidth||900, maxH=window.innerHeight*.62;
+ stage.style.aspectRatio=video.videoWidth+'/'+video.videoHeight;stage.style.width=Math.floor(Math.min(maxW,maxH*ratio))+'px';
+ stage.style.maxWidth='100%';stage.style.maxHeight='62vh';drawOverlay();
 }
 function frameTime(){return video.currentTime||0;}
 function fmtTime(t){const m=Math.floor(t/60),s=Math.floor(t%60),ms=Math.floor((t%1)*1000);return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')+'.'+String(ms).padStart(3,'0');}
@@ -433,7 +434,7 @@ $('clearProfile').addEventListener('click',async()=>{if(!confirm('このプロ�
 ['language','device'].forEach(id=>$(id).addEventListener('change',()=>{if(id==='device'){updateHomography();updateKeys();}else refreshAll();}));
 ['scaleX','scaleY','offsetX','offsetY'].forEach(id=>$(id).addEventListener('input',()=>{drawOverlay();refreshAll();}));
 $('fpsInput').addEventListener('input',updateFPS);
-window.addEventListener('resize',drawOverlay);
+window.addEventListener('resize',()=>{if(video.videoWidth)setStageSize();else drawOverlay();});
 updateHomography();updateKeys();updateFPS();drawReliability();drawLoss();openDb().then(()=>{$('privacyStatus').textContent='端末内処理モード · 外部送信なし';});
 })();
 </script>
