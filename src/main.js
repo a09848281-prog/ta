@@ -226,7 +226,8 @@ async function scanWholeVideo() {
   state.scanRunning=true;
   state.cancelScan=()=>{state.scanRunning=false;};
   state.analysisComplete=false;
-  $('simpleStart').disabled=true;
+  $('simpleStart').disabled=true;$('videoFile').disabled=true;
+  $('simpleVideoStatus').textContent='解析中…';
   const oldRate=video.playbackRate||1;
   video.currentTime=0;
   video.playbackRate=.25;
@@ -382,6 +383,7 @@ async function scanWholeVideo() {
     state.analysisComplete=true;
     video.pause();
     progress('解析完了。 '+$('autoTapCount').textContent+' 回の打鍵候補を検出しました。「結果」を押してください。');
+    $('simpleVideoStatus').textContent='解析完了';
     getBridge().renderResults();
     $('simpleResultsButton').disabled=false;
     status('layer2','動画解析完了','ok');
@@ -403,6 +405,7 @@ async function scanWholeVideo() {
     state.pendingFlicks.clear();
     state.lastFrame=-1;
     $('simpleStart').disabled=!state.modelsReady||!video.src;
+    $('videoFile').disabled=false;
   }
 }
 
@@ -805,7 +808,7 @@ function bind() {
     scanWholeVideo().catch(error=>{state.scanRunning=false;state.cancelScan=null;stopAudio();$('simpleStart').disabled=!video.src;progress('解析エラー: '+error.message);});
   });
   $('simpleReset').addEventListener('click',()=>{
-    state.scanRunning=false;state.cancelScan?.();stopAuto();
+    state.scanRunning=false;state.cancelScan?.();stopAuto();$('videoFile').disabled=false;
     stopAudio();
     if(state.depth){try{state.depth.release();}catch{}state.depth=null;state.depthMap=null;}
     if(state.yolo){try{state.yolo.release();}catch{}state.yolo=null;}
@@ -826,6 +829,7 @@ function bind() {
     $('simpleFileName').textContent=$('videoFile').files?.[0]?.name||'動画を選択済み';
   });
   window.addEventListener('tv:video-changed',()=>{
+    if(state.scanRunning){state.scanRunning=false;state.cancelScan?.();stopAuto();stopAudio();}
     state.analysisComplete=false;state.analysisError=null;
     state.previous.clear();state.pendingFlicks.clear();state.lastTapByFinger.clear();
     $('simpleResults').hidden=true;$('simpleResults').innerHTML='';
