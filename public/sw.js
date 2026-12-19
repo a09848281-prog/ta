@@ -1,5 +1,5 @@
-const CACHE_NAME='tv-static-v2';
-const ASSET_PATH=/\/(models|vendor|lang)\//;
+const CACHE_NAME='tv-static-v3';
+const ASSET_PATH=/\/(models|vendor|lang|assets)\//;
 const CACHEABLE_DESTINATIONS=new Set(['document','script','style','worker','wasm','font']);
 
 self.addEventListener('install',event=>{
