@@ -582,6 +582,21 @@ async function initializeAll() {
   status('layer6','ラベル蓄積待ち','warn');
   progress('基本モデルを準備しました。自動解析ボタンで動画内の指先軌跡を追跡します。');
 }
+
+async function registerLocalCache() {
+  if(!('serviceWorker' in navigator)){
+    $('modelCacheStatus').textContent='このブラウザはオフラインキャッシュ非対応';
+    return;
+  }
+  try{
+    await navigator.serviceWorker.register(localPath('sw.js'),{scope:BASE});
+    await navigator.serviceWorker.ready;
+    $('modelCacheStatus').textContent='モデル / WASMは必要時に端末内キャッシュ';
+  }catch(error){
+    $('modelCacheStatus').textContent='キャッシュ利用不可: '+error.message;
+  }
+}
+
 function bind() {
   $('initAi').addEventListener('click',()=>initializeAll().then(()=>{$('toggleHand').checked=true;state.enabled.hand=true;}).catch(e=>{progress(e.message);status('layer2','初期化失敗','warn');}));
   $('toggleHand').addEventListener('change',e=>{
@@ -630,6 +645,19 @@ function bind() {
   $('stopAudio').addEventListener('click',()=>{state.enabled.audio=false;$('toggleAudio').checked=false;stopAudio();});
   $('trainTemporal').addEventListener('click',()=>{try{trainTemporal();}catch(e){progress(e.message);}});
   $('ngramRun').addEventListener('click',languageSuggestions);
+  $('clearModelCache').addEventListener('click',async()=>{
+    try{
+      if('serviceWorker' in navigator){
+        const registration=await navigator.serviceWorker.getRegistration(BASE);
+        registration?.active?.postMessage({type:'CLEAR_TYPING_VISION_CACHE'});
+      }
+      if('caches' in window){
+        const keys=await caches.keys();
+        await Promise.all(keys.filter(k=>k.startsWith('tv-static-')).map(k=>caches.delete(k)));
+      }
+      $('modelCacheStatus').textContent='モデル / WASMキャッシュを削除しました';
+    }catch(error){$('modelCacheStatus').textContent='削除失敗: '+error.message;}
+  });
   $('customDepth').addEventListener('change',e=>{const f=e.target.files?.[0];if(f){state.depth?.release?.();state.depth=null;loadDepthModel(f).then(()=>{state.enabled.depth=true;$('toggleDepth').checked=true;return inferDepth(video);}).catch(err=>progress(err.message));}});
   $('customYolo').addEventListener('change',e=>{
     const f=e.target.files?.[0];if(!f)return;
@@ -656,4 +684,4 @@ function bind() {
   });
   window.addEventListener('tv:labels-updated',()=>{status('layer6','修正ラベルを検出 · 学習可能','warn');languageSuggestions();});
 }
-document.addEventListener('DOMContentLoaded',bind);
+document.addEventListener('DOMContentLoaded',()=>{bind();registerLocalCache();});
