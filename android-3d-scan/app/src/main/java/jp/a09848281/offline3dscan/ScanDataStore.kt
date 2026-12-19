@@ -70,7 +70,11 @@ class ScanDataStore(context: Context) {
             return
         }
         val number = nextFrameNumber.incrementAndGet()
-        if (number > MAX_SOURCE_FRAMES || pendingCount.incrementAndGet() > MAX_PENDING_WRITES) {
+        if (number > MAX_SOURCE_FRAMES) {
+            frameImage.close()
+            return
+        }
+        if (pendingCount.incrementAndGet() > MAX_PENDING_WRITES) {
             pendingCount.decrementAndGet()
             frameImage.close()
             return
