@@ -516,7 +516,7 @@ function setVideoReady(){
 }
 $('videoFile').addEventListener('change',e=>{
  const file=e.target.files&&e.target.files[0];if(!file)return;if(!file.type.startsWith('video/')){alert('動画ファイルを選択してください');return;}
- if(videoUrl)URL.revokeObjectURL(videoUrl);videoUrl=URL.createObjectURL(file);video.src=videoUrl;video.load();taps=[];selectedIndex=-1;corners=null;cornerPoints=[];updateHomography();refreshAll();$('videoStatus').textContent=file.name;
+ if(videoUrl)URL.revokeObjectURL(videoUrl);videoUrl=URL.createObjectURL(file);video.src=videoUrl;video.load();taps=[];selectedIndex=-1;corners=null;cornerPoints=[];updateHomography();refreshAll();window.dispatchEvent(new Event('tv:video-changed'));$('videoStatus').textContent=file.name;
 });
 video.addEventListener('loadedmetadata',()=>{setVideoReady();$('videoStatus').textContent='動画読込済み · '+video.videoWidth+'×'+video.videoHeight;});
 video.addEventListener('timeupdate',updateTime);video.addEventListener('seeked',()=>{updateTime();drawOverlay();});video.addEventListener('play',()=>{$('playPause').textContent='一時停止';});video.addEventListener('pause',()=>{$('playPause').textContent='再生';});video.addEventListener('ended',()=>{$('playPause').textContent='再生';});
