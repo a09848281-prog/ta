@@ -264,7 +264,7 @@ class MainActivity : Activity() {
             return
         }
         try {
-            val folder = store.saveProject(snapshot, selectedQuality.name)
+            val folder = store.saveProject(snapshot, selectedQuality.name, renderer.coverageSnapshot())
             store.shutdown()
             projectSaved = true
             updateControls()
