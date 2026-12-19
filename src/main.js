@@ -181,12 +181,23 @@ function imageTensor(source,size,mean=[.485,.456,.406],std=[.229,.224,.225]) {
   }
   return new ort.Tensor('float32',data,[1,3,size,size]);
 }
+async function loadCompressedModel(path) {
+  if (!('DecompressionStream' in window)) {
+    throw new Error('このブラウザはgzipモデル展開に対応していません。Safariを更新するか、.onnxファイルをカスタムモデルとして読み込んでください。');
+  }
+  const response = await fetch(path, { credentials: 'same-origin' });
+  if (!response.ok) throw new Error('モデル取得に失敗しました: HTTP ' + response.status);
+  const compressed = await response.arrayBuffer();
+  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 async function loadDepthModel(file=null) {
   if(state.depth)return state.depth;
-  const url=file?URL.createObjectURL(file):localPath('models/depth-anything-v2-small-quantized.onnx');
-  progress('Depth Anything V2 Smallをロード中（メモリに注意）…');
+  progress('Depth Anything V2 Smallを展開・ロード中（メモリに注意）…');
   const runtime=getOrt();
-  state.depth=await runtime.InferenceSession.create(url,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+  const modelData=file?new Uint8Array(await file.arrayBuffer()):await loadCompressedModel(localPath('models/depth-anything-v2-small-quantized.onnx.gz'));
+  state.depth=await runtime.InferenceSession.create(modelData,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
   status('layer3','Depth Anything V2 Small · 読込済み','ok');
   return state.depth;
 }
@@ -224,7 +235,8 @@ function imageTensorRect(source,width,height,mean=[0,0,0],std=[1,1,1]) {
 async function loadYolo() {
   if(state.yolo)return state.yolo;
   progress('YOLOv8n-seg ONNXを読み込み中…');
-  state.yolo=await getOrt().InferenceSession.create(localPath('models/yolov8n-seg.onnx'),{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+  const modelData=await loadCompressedModel(localPath('models/yolov8n-seg.onnx.gz'));
+  state.yolo=await getOrt().InferenceSession.create(modelData,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
   status('layer1','YOLOv8n-seg · 読込済み','ok');
   return state.yolo;
 }
