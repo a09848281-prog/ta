@@ -8,7 +8,7 @@ const video = $('video');
 const state = {
   hand: null, timer: null, lastFrame: -1, lastTimestamp: 0, previous: new Map(),
   lastTapTime: -1, lastTapByFinger: new Map(), lastTip: null, audioContext: null, audioSource: null,
-  analyser: null, audioData: null, audioBase: 0.006, audioPeak: 0,
+  analyser: null, audioData: null, audioSpectrum: null, previousSpectrum: null, audioBase: 0.006, audioFluxBase: 0.004, audioPeak: 0, audioOnsets: [], lastAudioOnsetTime: -1, visualCanvas: null, visualContext: null, ocrChangeScore: 0, lastOcrText: '',
   depth: null, depthMap: null, yolo: null, ocr: null, temporalWeights: null,
   temporalKeys: null, enabled: {hand:false,screen:false,depth:false,ocr:false,audio:false,temporal:true,language:true},
   lastDepthTime: 0, lastDepthVideoTime: -1, lastYoloTime: 0, processing: false, running:false, videoFrameCallbackId:null, ocrBusy:false, lastOcrVideoTime:-1
@@ -64,6 +64,24 @@ function emitTap(tip, features, id) {
   }));
   $('autoTapCount').textContent = String(Number($('autoTapCount').textContent || 0) + 1);
 }
+function sampleVisualPatch(tip) {
+  if(!video.videoWidth||!video.videoHeight)return null;
+  if(!state.visualCanvas){
+    state.visualCanvas=document.createElement('canvas');
+    state.visualCanvas.width=10;state.visualCanvas.height=10;
+    state.visualContext=state.visualCanvas.getContext('2d',{willReadFrequently:true});
+  }
+  const ctx=state.visualContext,sw=24,sh=24;
+  const x=Math.max(0,Math.min(video.videoWidth-sw,tip.x*video.videoWidth-sw/2));
+  const y=Math.max(0,Math.min(video.videoHeight-sh,tip.y*video.videoHeight-sh/2));
+  try{
+    ctx.drawImage(video,x,y,sw,sh,0,0,10,10);
+    const d=ctx.getImageData(0,0,10,10).data;
+    let sum=0;for(let i=0;i<100;i++)sum+=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];
+    return sum/100;
+  }catch{return null;}
+}
+
 function sampleHands(result, timestampMs) {
   const ids = fingertipIds();
   const active = new Set();
@@ -74,6 +92,7 @@ function sampleHands(result, timestampMs) {
       if (!tip) return;
       const key = handIndex + ':' + tipIndex;
       active.add(key);
+      const patch = sampleVisualPatch(tip);
       const prev = state.previous.get(key);
       if (prev) {
         const dt = Math.max(0.001, (timestampMs - prev.t) / 1000);
@@ -85,19 +104,20 @@ function sampleHands(result, timestampMs) {
         const depthReference = depthAt(.5,.5);
         const depthDelta = state.depthMap ? Math.min(1,Math.abs(depthValue-depthReference)/(Math.abs(depthReference)+1e-4)) : Math.min(1,Math.abs(dz)*30);
         const depthCue = Math.abs(dz) > 0.0035 || depthDelta > 0.12;
+        const uiFlashScore = prev.patch!==null && patch!==null ? Math.min(1,Math.abs(patch-prev.patch)/40) : 0;
         const decelRatio = prev.speed > 1e-4 ? Math.max(0,(prev.speed-speed)/prev.speed) : 0;
         const impactScore = Math.min(1, decelRatio*.65 + Math.min(1,depthDelta*1.5)*.20 + state.audioPeak*.15);
         const likelyTap = (decel || downwardRelease) && prev.speed > 0.14 && decelRatio > 0.48 && tip.y > 0.08 && dt < 0.24;
         const features = {
           normX:tip.x, normY:tip.y, flickDx:dx, flickDy:dy,
           speed:Math.min(1,speed/2), depthDelta,
-          uiFlashScore:0, audioPeakScore:state.audioPeak,
+          uiFlashScore:Math.max(uiFlashScore,state.ocrChangeScore*(video.currentTime-state.lastOcrVideoTime<.55?1:0)), audioPeakScore:state.audioPeak,
           fingerId:tipIndex, handId:handIndex, depthCue:depthCue ? 1 : 0, impactScore
         };
         if (likelyTap) emitTap(tip,features,key);
-        state.previous.set(key,{x:tip.x,y:tip.y,z:tip.z,t:timestampMs,vx,vy,speed});
+        state.previous.set(key,{x:tip.x,y:tip.y,z:tip.z,t:timestampMs,vx,vy,speed,patch});
       } else {
-        state.previous.set(key,{x:tip.x,y:tip.y,z:tip.z,t:timestampMs,vx:0,vy:0,speed:0});
+        state.previous.set(key,{x:tip.x,y:tip.y,z:tip.z,t:timestampMs,vx:0,vy:0,speed:0,patch});
       }
       state.lastTip = {x:tip.x,y:tip.y,z:tip.z};
     });
@@ -204,6 +224,7 @@ async function scanWholeVideo() {
       state.lastTimestamp=timestamp;
       state.lastFrame=t;
       sampleHands(result,timestamp);
+      if(state.enabled.ocr && state.ocr && i>0 && i%(fps*2)===0){await runOcr().catch(()=>{});}
       if(state.depth && (i===0 || t-state.lastDepthVideoTime>=1.0)){
         state.lastDepthVideoTime=t;
         await inferDepth(video).catch(e=>{status('layer3','Depth推論失敗','warn');console.warn(e);});
@@ -369,47 +390,84 @@ async function runOcr() {
   const c=document.createElement('canvas'),maxW=1280,scale=Math.min(1,maxW/video.videoWidth);
   c.width=Math.round(video.videoWidth*scale);c.height=Math.round(video.videoHeight*scale);
   c.getContext('2d').drawImage(video,0,0,c.width,c.height);
+  const quad=getBridge().getCorners?.()||[];
+  if(quad.length===4){
+    const xs=quad.map(p=>p.x*video.videoWidth),ys=quad.map(p=>p.y*video.videoHeight);
+    const x=Math.max(0,Math.min(...xs)),y=Math.max(0,Math.min(...ys));
+    const w=Math.max(1,Math.min(video.videoWidth-x,Math.max(...xs)-x));
+    const h=Math.max(1,Math.min(video.videoHeight-y,Math.max(...ys)-y));
+    c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
+    c.getContext('2d').drawImage(video,x,y,w,h,0,0,c.width,c.height);
+  }
   const result=await worker.recognize(c);
   const text=(result.data.text||'').trim();
+  const previous=state.lastOcrText||'';
+  state.ocrChangeScore=previous&&text?Math.min(1,levenshtein(previous,text)/Math.max(previous.length,text.length,1)):0;
+  state.lastOcrText=text;state.lastOcrVideoTime=video.currentTime;
   $('ocrOutput').textContent=text||'文字を検出できませんでした。';
   status('layer4','OCR完了','ok');
   return text;
 }
 
 async function startAudio() {
-  if(state.audioContext)return;
+  if(state.analyser){await state.audioContext?.resume?.();return;}
   if(!video.src)throw new Error('動画を先に読み込んでください。');
   const Ctx=window.AudioContext||window.webkitAudioContext;
   if(!Ctx)throw new Error('Web Audio APIが利用できません。');
-  state.audioContext=new Ctx();
-  state.audioSource=state.audioContext.createMediaElementSource(video);
+  if(!state.audioContext)state.audioContext=new Ctx();
+  // Keep one MediaElementAudioSourceNode for the lifetime of this video element.
+  if(!state.audioSource)state.audioSource=state.audioContext.createMediaElementSource(video);
   state.analyser=state.audioContext.createAnalyser();
-  state.analyser.fftSize=1024;
+  state.analyser.fftSize=2048;
+  state.analyser.smoothingTimeConstant=0;
   state.audioData=new Float32Array(state.analyser.fftSize);
+  state.audioSpectrum=new Float32Array(state.analyser.frequencyBinCount);
+  state.previousSpectrum=new Float32Array(state.analyser.frequencyBinCount);
   state.audioSource.connect(state.analyser);
   state.analyser.connect(state.audioContext.destination);
   await state.audioContext.resume();
-  status('layer5','音声アタック解析中','ok');
+  status('layer5','RMS + spectral flux · 解析中','ok');
   const tick=()=>{
     if(!state.analyser)return;
     state.analyser.getFloatTimeDomainData(state.audioData);
+    state.analyser.getFloatFrequencyData(state.audioSpectrum);
     let sq=0;for(const v of state.audioData)sq+=v*v;
     const rms=Math.sqrt(sq/state.audioData.length);
-    const threshold=Math.max(.018,state.audioBase*2.8);
-    state.audioPeak=Math.min(1,rms/(threshold*2));
-    if(rms<threshold*1.4)state.audioBase=state.audioBase*.985+rms*.015;
-    if(rms>threshold && state.lastTip && video.currentTime-state.lastTapTime>.25) {
-      const f={normX:state.lastTip.x,normY:state.lastTip.y,flickDx:0,flickDy:0,depthDelta:0,uiFlashScore:0,audioPeakScore:state.audioPeak,fingerId:-1};
-      window.dispatchEvent(new CustomEvent('tv:audio-peak',{detail:{time:video.currentTime,score:state.audioPeak,features:f}}));
+    let flux=0;
+    for(let i=0;i<state.audioSpectrum.length;i++){
+      const db=state.audioSpectrum[i];
+      const mag=Number.isFinite(db)?Math.pow(10,db/20):0;
+      const previous=state.previousSpectrum[i];
+      if(mag>previous)flux+=mag-previous;
+      state.previousSpectrum[i]=mag;
+    }
+    flux/=Math.max(1,state.audioSpectrum.length);
+    const rmsThreshold=Math.max(.009,state.audioBase*2.5);
+    const fluxThreshold=Math.max(.0018,state.audioFluxBase*2.8);
+    const rmsScore=Math.min(1,rms/(rmsThreshold*2));
+    const fluxScore=Math.min(1,flux/(fluxThreshold*2));
+    state.audioPeak=Math.max(rmsScore,fluxScore);
+    const t=video.currentTime||0;
+    if(rms<rmsThreshold*1.5)state.audioBase=state.audioBase*.985+rms*.015;
+    if(flux<fluxThreshold*1.5)state.audioFluxBase=state.audioFluxBase*.985+flux*.015;
+    if(rms>rmsThreshold && flux>fluxThreshold && t-state.lastAudioOnsetTime>.09){
+      state.lastAudioOnsetTime=t;
+      const onset={time:t,score:Math.min(1,.45*rmsScore+.55*fluxScore)};
+      state.audioOnsets.push(onset);
+      state.audioOnsets=state.audioOnsets.filter(x=>t-x.time<1.2);
+      window.dispatchEvent(new CustomEvent('tv:audio-peak',{detail:onset}));
     }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 }
 function stopAudio() {
-  if(state.audioContext){state.audioContext.close().catch(()=>{});}
-  state.audioContext=null;state.audioSource=null;state.analyser=null;state.audioData=null;
-  status('layer5','音声解析停止','idle');
+  if(state.analyser){
+    try{state.audioSource?.disconnect?.();state.analyser.disconnect();}catch{}
+  }
+  state.analyser=null;state.audioData=null;state.audioSpectrum=null;state.previousSpectrum=null;
+  state.audioContext?.suspend?.().catch(()=>{});
+  status('layer5','音響解析停止','idle');
 }
 
 function romajiToKana(input) {
@@ -578,12 +636,17 @@ function bind() {
   window.addEventListener('tv:audio-peak',e=>{
     state.audioPeak=e.detail.score;
     const taps=getBridge().getTaps();
-    const last=taps.length-1;
-    if(last>=0)getBridge().setTapFeatures(last,{...e.detail.features,uiFlashScore:0});
+    let best=-1,bestDelta=.18;
+    taps.forEach((tap,i)=>{const d=Math.abs(tap.time-e.detail.time);if(d<bestDelta){best=i;bestDelta=d;}});
+    if(best>=0)getBridge().setTapFeatures(best,{audioPeakScore:e.detail.score});
   });
   window.addEventListener('tv:detected-tap',e=>{
-    const n=getBridge().getTaps().length;
-    getBridge().setTapFeatures(n-1,e.detail.features||{});
+    const snapshot=getBridge().getTaps(),n=snapshot.length,index=n-1;
+    if(index>=0){
+      const t=Number(e.detail.time??video.currentTime);
+      const nearest=state.audioOnsets.filter(x=>Math.abs(x.time-t)<=.18).sort((a,b)=>Math.abs(a.time-t)-Math.abs(b.time-t))[0];
+      getBridge().setTapFeatures(index,{...(e.detail.features||{}),audioPeakScore:nearest?.score??state.audioPeak});
+    }
   });
   window.addEventListener('tv:labels-updated',()=>{status('layer6','修正ラベルを検出 · 学習可能','warn');languageSuggestions();});
 }
