@@ -13,7 +13,8 @@
 - Local CPU multi-view stereo (plane sweep using normalized patch correlation) from the captured views.
 - Triangulated surface mesh, photo-projected UV coordinates per triangle, and a per-vertex photo-colour fallback.
 - 3D model viewer with drag orbit, pinch zoom, original capture-photo textures, and red diagonal hatching on actual reconstructed triangles with insufficient multi-view support.
-- Binary PLY surface export with vertex RGB and a per-face support count. The preview file contains triangle UVs and source-photo identifiers.
+- Binary PLY surface export with vertex RGB and a per-face support count.
+- Textured OBJ ZIP export: OBJ face UV coordinates, an MTL material per source photo and reduced JPEG texture images are packed together. Faces with insufficient multi-view support are also placed in a separate OBJ group.
 - Local working files remain in the app's private storage. The app does not upload photos or geometry.
 
 ## About the red hatching
@@ -31,7 +32,7 @@ Faces with fewer than three supporting observations are rendered with red diagon
 
 The viewer binds the original key-frame photographs as textures and draws triangles in per-photo batches using the UVs saved for each face. Per-vertex RGB is retained as a fallback and in the PLY export.
 
-This version does **not** bake all images into one UV atlas. It uses a multi-image UV material representation in the preview renderer. The PLY export contains vertex colours rather than UV/material data.
+This version does **not** bake all images into one UV atlas. It uses a multi-image UV material representation in the preview renderer. The PLY export contains vertex colours rather than UV/material data. The optional OBJ ZIP carries UV/material data and its reduced source photographs, but it is not a single baked texture atlas.
 
 ## Reconstruction limits
 
@@ -66,8 +67,9 @@ The app's scanning and reconstruction pipeline does not require network access. 
 5. Stop capture; wait until the saved-frame count stops changing.
 6. Build the 3D model, inspect the real surface hatch, orbit the model and pinch to zoom.
 7. Export the surface PLY and open it in a desktop PLY viewer.
-8. Repeat with a plain surface, a reflective surface, a low-light scene and a longer scan.
-9. Record build duration, peak memory, thermal state, frame count, mesh count and failure reason.
+8. Export the textured OBJ ZIP and open the extracted OBJ with its MTL and textures folder in a desktop 3D viewer.
+9. Repeat with a plain surface, a reflective surface, a low-light scene and a longer scan.
+10. Record build duration, peak memory, thermal state, frame count, mesh count and failure reason.
 
 ## Current verification status
 
