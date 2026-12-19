@@ -176,6 +176,7 @@ input[type=checkbox]{accent-color:#38bdf8}
         <label><input id="toggleTemporal" type="checkbox" checked> 時系列補正</label>
         <label><input id="toggleLanguage" type="checkbox" checked> 言語補正</label>
       </div>
+      <div class="row" style="margin-top:8px"><button id="clearModelCache">モデル / WASMキャッシュ削除</button><span id="modelCacheStatus" class="tiny">必要時のみ端末内キャッシュ</span></div>
       <div class="divider"></div>
       <div class="row between"><span class="tiny">① 端末・キーボード領域</span><span id="layer1" class="pill">未初期化</span></div>
       <button id="autoQuad" style="width:100%;margin-top:6px">映像の輪郭から4隅候補を検出</button>
@@ -225,6 +226,15 @@ function keyRows(){
  ];
  const rows=['qwertyuiop','asdfghjkl','zxcvbnm'];
  const output=[];
+ if(device==='ipad-split'){
+  rows.forEach((row,r)=>{
+   const mid=Math.ceil(row.length/2),left=row.slice(0,mid),right=row.slice(mid),y=.2+r*.27;
+   left.split('').forEach((c,i)=>output.push({c,x:.06+(i+.5)/left.length*.34,y}));
+   right.split('').forEach((c,i)=>output.push({c,x:.60+(i+.5)/right.length*.34,y}));
+  });
+  output.push({c:' ',x:.5,y:.94,wide:true});
+  return output;
+ }
  rows.forEach((row,r)=>{for(let i=0;i<row.length;i++){const width=row.length;const shift=(10-width)/20;output.push({c:row[i],x:shift+(i+.5)/10,y:.2+r*.27});}});
  output.push({c:' ',x:.5,y:.94,wide:true});
  return output;
