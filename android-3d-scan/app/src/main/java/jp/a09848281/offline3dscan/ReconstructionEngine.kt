@@ -123,6 +123,8 @@ class ReconstructionEngine {
         private val vertexMap = android.util.LongSparseArray<Int>()
         private val faces = IntArray(maxFaces * 3)
         private val faceSupport = ByteArray(maxFaces)
+        private val faceTextureIds = IntArray(maxFaces)
+        private val faceUvs = FloatArray(maxFaces * 6)
         private var vertices = 0
         private var faceCount = 0
         private val faceKeys = HashSet<Long>()
@@ -159,7 +161,10 @@ class ReconstructionEngine {
             return index
         }
 
-        fun addFace(a0: Int, b0: Int, c0: Int, support: Int) {
+        fun addFace(
+            a0: Int, b0: Int, c0: Int, support: Int, textureId: Int,
+            u0: Float, v0: Float, u1: Float, v1: Float, u2: Float, v2: Float
+        ) {
             if (a0 < 0 || b0 < 0 || c0 < 0 || a0 == b0 || b0 == c0 || c0 == a0 || faceCount >= maxFaces) return
             var a = a0
             var b = b0
@@ -168,7 +173,7 @@ class ReconstructionEngine {
             if (b > c) { val t = b; b = c; c = t }
             if (a > b) { val t = a; a = b; b = t }
             val key = (a.toLong() shl 42) or (b.toLong() shl 21) or c.toLong()
-            if (!faceKeys.add(key)) return
+            if (faceKeys.contains(key)) return
 
             val ax = positions[a0 * 3]; val ay = positions[a0 * 3 + 1]; val az = positions[a0 * 3 + 2]
             val bx = positions[b0 * 3]; val by = positions[b0 * 3 + 1]; val bz = positions[b0 * 3 + 2]
@@ -179,11 +184,20 @@ class ReconstructionEngine {
             val ny = uz * vx - ux * vz
             val nz = ux * vy - uy * vx
             if (nx * nx + ny * ny + nz * nz < 1e-10f) return
+            faceKeys.add(key)
 
             faces[faceCount * 3] = a0
             faces[faceCount * 3 + 1] = b0
             faces[faceCount * 3 + 2] = c0
             faceSupport[faceCount] = support.coerceIn(0, 4).toByte()
+            faceTextureIds[faceCount] = textureId
+            val uvOffset = faceCount * 6
+            faceUvs[uvOffset] = u0
+            faceUvs[uvOffset + 1] = v0
+            faceUvs[uvOffset + 2] = u1
+            faceUvs[uvOffset + 3] = v1
+            faceUvs[uvOffset + 4] = u2
+            faceUvs[uvOffset + 5] = v2
             faceCount++
         }
 
@@ -206,7 +220,9 @@ class ReconstructionEngine {
                 colours,
                 support,
                 faces.copyOf(faceCount * 3),
-                faceSupport.copyOf(faceCount)
+                faceSupport.copyOf(faceCount),
+                faceTextureIds.copyOf(faceCount),
+                faceUvs.copyOf(faceCount * 6)
             )
         }
 
@@ -222,7 +238,9 @@ class ReconstructionEngine {
         val colours: IntArray,
         val vertexSupport: ByteArray,
         val faces: IntArray,
-        val faceSupport: ByteArray
+        val faceSupport: ByteArray,
+        val faceTextureIds: IntArray,
+        val faceUvs: FloatArray
     ) {
         val vertexCount get() = colours.size
         val triangleCount get() = faceSupport.size
@@ -606,8 +624,12 @@ class ReconstructionEngine {
                     min(map.support[a].toInt() and 0xff, map.support[b].toInt() and 0xff),
                     min(map.support[c].toInt() and 0xff, map.support[d].toInt() and 0xff)
                 )
-                builder.addFace(ia, ic, ib, support)
-                builder.addFace(ib, ic, id, support)
+                val u0 = x.toFloat() / (w - 1).coerceAtLeast(1)
+                val v0 = y.toFloat() / (h - 1).coerceAtLeast(1)
+                val u1 = (x + step).toFloat() / (w - 1).coerceAtLeast(1)
+                val v1 = (y + step).toFloat() / (h - 1).coerceAtLeast(1)
+                builder.addFace(ia, ic, ib, support, frame.meta.index, u0, v0, u0, v1, u1, v0)
+                builder.addFace(ib, ic, id, support, frame.meta.index, u1, v0, u0, v1, u1, v1)
             }
         }
     }
@@ -649,6 +671,11 @@ class ReconstructionEngine {
         if (!temp.renameTo(destination)) throw IllegalStateException("メッシュPLYを保存できません")
     }
 
+    /**
+     * Writes a render-ready triangle stream. Each face carries its source photo id and per-corner UV coordinates,
+     * so the viewer can project the original captured photographs as real textures rather than relying only on
+     * interpolated vertex colours.
+     */
     private fun writePreviewAtomic(mesh: SurfaceMesh, destination: File, maximumTriangles: Int) {
         val temp = File(destination.parentFile, destination.name + ".tmp")
         val stride = max(1, ceil(mesh.triangleCount.toDouble() / maximumTriangles).toInt())
@@ -658,6 +685,7 @@ class ReconstructionEngine {
             writeIntLe(out, previewCount)
             var face = 0
             while (face < mesh.triangleCount) {
+                writeIntLe(out, mesh.faceTextureIds[face])
                 val support = mesh.faceSupport[face].toInt() and 0xff
                 val coverage = if (support >= REQUIRED_SUPPORT) 1f else 0f
                 for (corner in 0..2) {
@@ -670,6 +698,9 @@ class ReconstructionEngine {
                     writeFloatLe(out, ((colour ushr 8) and 0xff) / 255f)
                     writeFloatLe(out, (colour and 0xff) / 255f)
                     writeFloatLe(out, coverage)
+                    val uvOffset = face * 6 + corner * 2
+                    writeFloatLe(out, mesh.faceUvs[uvOffset])
+                    writeFloatLe(out, mesh.faceUvs[uvOffset + 1])
                 }
                 face += stride
             }
@@ -685,7 +716,9 @@ class ReconstructionEngine {
             .put("formatVersion", 2)
             .put("geometry", "local_multi_view_stereo_triangle_mesh")
             .put("colourMode", "per_vertex_photo_colour")
+            .put("textureMode", "per_triangle_source_photo_uv")
             .put("textureAtlas", false)
+            .put("textureSourceCount", keyFrames)
             .put("vertexCount", mesh.vertexCount)
             .put("triangleCount", mesh.triangleCount)
             .put("underObservedTriangles", mesh.underObservedCount)
