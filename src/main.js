@@ -78,11 +78,14 @@ function sampleHands(result, timestampMs) {
         const vx = dx / dt, vy = dy / dt, speed = Math.hypot(vx,vy);
         const decel = prev.speed > 0.22 && speed < Math.max(0.055, prev.speed * 0.28);
         const downwardRelease = prev.vy > 0.16 && vy < Math.max(0.035, prev.vy * 0.25);
-        const depthCue = Math.abs(dz) > 0.0035;
+              const depthValue = depthAt(tip.x,tip.y);
+        const depthReference = depthAt(.5,.5);
+        const depthDelta = state.depthMap ? Math.min(1,Math.abs(depthValue-depthReference)/(Math.abs(depthReference)+1e-4)) : Math.min(1,Math.abs(dz)*30);
+        const depthCue = Math.abs(dz) > 0.0035 || depthDelta > 0.12;
         const likelyTap = (decel || downwardRelease) && prev.speed > 0.22 && tip.y > 0.22 && dt < 0.22;
         const features = {
           normX:tip.x, normY:tip.y, flickDx:dx, flickDy:dy,
-          speed:Math.min(1,speed/2), depthDelta:Math.min(1,Math.abs(dz)*30),
+          speed:Math.min(1,speed/2), depthDelta,
           uiFlashScore:0, audioPeakScore:state.audioPeak,
           fingerId:tipIndex, handId:handIndex, depthCue:depthCue ? 1 : 0
         };
@@ -255,7 +258,7 @@ async function loadOcr() {
     workerPath:localPath('vendor/tesseract/worker.min.js'),
     langPath:localPath('lang'),
     corePath:localPath('vendor/tesseract/'),
-    gzip:true,
+    gzip:false,
     logger:m=>{if(m.status)progress('OCR: '+m.status+' '+Math.round((m.progress||0)*100)+'%');}
   });
   status('layer4','Tesseract · eng+jpn読込済み','ok');
