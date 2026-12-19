@@ -20,7 +20,7 @@ function status(id, text, kind='idle') {
   el.textContent = text;
   el.className = 'pill ' + (kind === 'ok' ? 'good' : kind === 'warn' ? 'warn' : '');
 }
-function progress(text) { $('autoProgress').textContent = text; }
+function progress(text) { $('autoProgress').textContent = text; const simple=$('simpleProgress'); if(simple) simple.textContent=text; }
 function getBridge() {
   if (!window.TypingVisionBridge) throw new Error('アプリ本体の初期化が終わっていません。ページを再読み込みしてください。');
   return window.TypingVisionBridge;
@@ -215,6 +215,7 @@ async function scanWholeVideo() {
   const total=Math.max(1,Math.ceil(video.duration*fps));
   const oldText=button.textContent;
   button.disabled=true;
+  $('simpleAnalyze').disabled=true;$('simpleStop').disabled=false;
   state.previous.clear();
   state.lastTapByFinger.clear();
   state.lastFrame=-1;
@@ -247,6 +248,7 @@ async function scanWholeVideo() {
   } finally {
     state.scanRunning=false;
     button.disabled=false;
+    $('simpleAnalyze').disabled=!video.videoWidth;$('simpleStop').disabled=true;
     button.textContent=oldText;
     await seekToVideoTime(oldTime).catch(()=>{});
     state.previous.clear();
@@ -321,7 +323,7 @@ async function loadDepthModel(file=null) {
 }
 async function inferDepth(source) {
   if(!state.depth)return null;
-  const runtime=getOrt(),name=state.depth.inputNames[0],meta=state.depth.inputMetadata?.[name];
+  const runtime=await getOrt(),name=state.depth.inputNames[0],meta=state.depth.inputMetadata?.[name];
   const dims=meta?.dimensions||[1,3,518,518];
   const size=staticDimension(dims[dims.length-1],518);
   const input=imageTensor(source,size);
@@ -604,6 +606,18 @@ async function registerLocalCache() {
 }
 
 function bind() {
+  $('simpleCorner').addEventListener('click',()=>{
+    if(!video.videoWidth){progress('先に動画を選択してください。');return;}
+    $('cornerBtn').click();
+    progress('動画の上で、キーボードの左上→右上→右下→左下を順番に4回タップしてください。');
+  });
+  window.addEventListener('tv:corners-set',()=>progress('範囲を設定しました。次に「解析スタート」を押してください。'));
+  $('simpleAnalyze').addEventListener('click',()=>{
+    if(!video.videoWidth){progress('先に動画を選択してください。');return;}
+    $('scanFps').value='10';
+    $('scanVideo').click();
+  });
+  $('simpleStop').addEventListener('click',()=>{$('cancelScan').click();});
   $('initAi').addEventListener('click',()=>initializeAll().then(()=>{$('toggleHand').checked=true;state.enabled.hand=true;}).catch(e=>{progress(e.message);status('layer2','初期化失敗','warn');}));
   $('toggleHand').addEventListener('change',e=>{
     state.enabled.hand=e.target.checked;
