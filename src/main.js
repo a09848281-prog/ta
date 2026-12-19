@@ -221,16 +221,22 @@ async function seekToVideoTime(target) {
 async function scanWholeVideo() {
   if(!video.src||!Number.isFinite(video.duration))throw new Error('動画を先にアップロードしてください。');
   if(!state.modelsReady)throw new Error('AIモデルの準備がまだ終わっていません。');
+  if(state.scanRunning)return;
   stopAuto();
   state.scanRunning=true;
+  state.cancelScan=()=>{state.scanRunning=false;};
+  state.analysisComplete=false;
+  $('simpleStart').disabled=true;
   const oldRate=video.playbackRate||1;
   video.currentTime=0;
   video.playbackRate=.25;
   // Start playback synchronously from the user gesture so iPad Safari authorizes it.
   const playbackPromise=video.play();
   const audioPromise=startAudio().catch(error=>{status('layer5','音声解析なし','warn');console.warn(error);});
-  await playbackPromise;
+  try{await playbackPromise;}catch(error){state.scanRunning=false;state.cancelScan=null;$('simpleStart').disabled=!video.src;throw error;}
+  if(!state.scanRunning)return;
   await initHand();
+  if(!state.scanRunning)return;
   state.analysisComplete=false;
   state.analysisError=null;
   state.framesScanned=0;
@@ -240,6 +246,7 @@ async function scanWholeVideo() {
   state.lastFrame=-1;
   state.lastTimestamp=0;
   state.lastDepthVideoTime=-1;
+  state.audioOnsets=[];state.lastAudioOnsetTime=-1;state.ocrChangeScore=0;state.lastOcrText='';
   getBridge().clearTaps?.();
   getBridge().resetAutoTaps();
 
@@ -256,6 +263,7 @@ async function scanWholeVideo() {
   if(portrait){
     try{await detectDeviceBox();}catch(error){console.warn('端末外形の自動検出をスキップ:',error.message);}
   }
+  if(!state.scanRunning)return;
   let detectedRegion=getBridge().hasCorners();
   if(!detectedRegion){
     try{detectQuadrilateral();detectedRegion=getBridge().hasCorners();}
@@ -284,6 +292,7 @@ async function scanWholeVideo() {
   if(state.enabled.depth){
     try{await loadDepthModel();}catch(error){status('layer3','深度モデル利用不可','warn');console.warn(error);}
   }
+  if(!state.scanRunning)return;
   await audioPromise;
   state.previous.clear();
   state.pendingFlicks.clear();
