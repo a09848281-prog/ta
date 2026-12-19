@@ -371,7 +371,7 @@ class MainActivity : Activity() {
                     builtPreviewFile = result.previewFile
                     builtPlyFile = result.plyFile
                     buildProgressText.text =
-                        "完成: ${result.vertexCount.toLocaleString()}頂点 / ${result.triangleCount.toLocaleString()}面 / 未観測 ${result.underObservedPercent}%"
+                        "完成: ${java.text.NumberFormat.getIntegerInstance().format(result.vertexCount)}頂点 / ${java.text.NumberFormat.getIntegerInstance().format(result.triangleCount)}面 / 未観測 ${result.underObservedPercent}%"
                     statusText.text = "端末内の3D再構築が完了しました。赤い斜線は撮影情報が不足する表面です。"
                     Toast.makeText(this, "3Dメッシュを作成しました", Toast.LENGTH_SHORT).show()
                 }
