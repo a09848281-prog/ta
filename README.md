@@ -66,4 +66,16 @@ The GitHub Actions workflow pins the YOLO model to commit `373a78d20b7065044849f
 
 ## 公開サイズの検証
 
-最終ビルドでは `dist` の実測が約96MiB（100MiB未満）となり、GitHub Actionsのサイズ検査を通過しました。YOLO / Depth ONNXは元ファイルのSHA-256検査後にgzip圧縮して配信し、推論開始時に同じブラウザ内で展開します。ユーザー動画や推論結果は送信しません。
+直近の成功ビルドでは `dist` の実測が85,199,693 bytes（約81.3MiB / 100MiB未満）となり、GitHub Actionsのサイズ検査を通過しました。YOLO / Depth ONNXは元ファイルのSHA-256検査後にgzip圧縮して配信し、推論開始時に同じブラウザ内で展開します。ユーザー動画や推論結果は送信しません。
+
+
+## GitHub Pages 初回有効化（管理者操作が必要）
+
+GitHub Pagesサイトが未作成のリポジトリでは、GitHub REST APIのCreate Pages siteには **Pages: write と Administration: write** を持つ管理者トークンが必要です。Actionsの標準 `GITHUB_TOKEN` ではこのAdministration権限を付けられません。
+
+次のいずれかを一度だけ実施してください。
+
+1. リポジトリの **Settings → Pages → Build and deployment → Source** を **GitHub Actions** に設定する。
+2. または **Settings → Secrets and variables → Actions** に `PAGES_TOKEN` というRepository secretを作成し、対象リポジトリに対する fine-grained PAT（Pages: write、Administration: write）を登録する。現在のworkflowはこのsecretを優先して利用します。
+
+この初回権限操作の後は、mainへのpushでビルド・Pagesデプロイが自動実行されます。トークンそのものをソースコードへ書き込まないでください。
