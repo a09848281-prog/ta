@@ -20,11 +20,17 @@ This is an isolated Android Studio project. It does not replace the existing Typ
 - Camera and tracking stop when the app leaves the foreground.
 - No INTERNET permission, backend, telemetry endpoint, or cloud processing.
 
+## Scan coverage guide
+
+The camera view includes a 24 × 8 directional coverage grid. A red diagonal hatch means that viewing direction has not yet been observed; yellow means one pass; green means a second pass. The grid is relative to the initial camera orientation and updates only while AR tracking is valid.
+
+**This is a viewing-direction coverage aid, not a verified map of missing physical surface polygons.** Without a supported depth source or dense reconstructed mesh, the app cannot truthfully identify every hidden or unobserved surface patch. The coverage snapshot is included in the saved project manifest.
+
 ## Important quality limitation
 
 The current PLY is a **sparse ARCore visual-tracking feature point cloud**. It is useful for validating tracking and collecting initial scan data, but it is **not** a dense photogrammetry reconstruction, watertight mesh, or textured model. ARCore describes its point cloud as estimated 3D points intended for visualization/debugging, and notes that its characteristics may change between API versions.
 
-Not yet implemented: dense point-cloud fusion, surface reconstruction, texture baking, hole filling, scan history UI, GLB, OBJ mesh, STL, coverage heatmap, and guided movement recommendations. This prototype labels its output honestly; it is not yet equivalent to Scaniverse.
+Not yet implemented: dense point-cloud fusion, surface reconstruction, texture baking, hole filling, scan history UI, GLB, OBJ mesh, STL, true surface-level coverage heatmap, and guided movement recommendations. This prototype labels its output honestly; it is not yet equivalent to Scaniverse.
 
 ## ARCore and offline operation
 
