@@ -408,24 +408,62 @@ function stopAudio() {
   status('layer5','音声解析停止','idle');
 }
 
-function languageSuggestions() {
-  const taps=getBridge().getTaps();
-  const input=taps.map(t=>t.groundTruth||t.candidates?.[0]?.char||'').join('').toLowerCase();
-  if(!input){$('ngramOutput').textContent='入力候補がありません。';return;}
-  const words=['the','that','this','there','their','hello','help','world','phone','keyboard','typing','test','time','good','great','thanks','thank','you','your','what','when','where','which','with','from','have','will','would','could','please','apple','ipad','iphone','camera','video','computer','screen','key','quick','brown','fox','jump','over','about','after','again','because','before','between','make','work','want','need','like','see','look','how','are','is','was','to','of','in','on','and','for','not','can','do','my','we','it','as','at','be'];
-  const scored=words.map(word=>{
-    const prefix=word.startsWith(input),contains=word.includes(input);
-    const distance=levenshtein(input.slice(-Math.min(8,input.length)),word.slice(0,Math.min(8,input.length)));
-    return{word,score:(prefix?4:contains?2:0)-distance*.35};
-  }).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>x.word);
-  $('ngramOutput').textContent='候補：'+scored.join(' · ')+'（内蔵ミニ辞書の簡易ランキング）';
+function romajiToKana(input) {
+  const map = {
+    kya:'きゃ',kyu:'きゅ',kyo:'きょ',sha:'しゃ',shu:'しゅ',sho:'しょ',cha:'ちゃ',chu:'ちゅ',cho:'ちょ',
+    nya:'にゃ',nyu:'にゅ',nyo:'にょ',hya:'ひゃ',hyu:'ひゅ',hyo:'ひょ',mya:'みゃ',myu:'みゅ',myo:'みょ',
+    rya:'りゃ',ryu:'りゅ',ryo:'りょ',gya:'ぎゃ',gyu:'ぎゅ',gyo:'ぎょ',ja:'じゃ',ju:'じゅ',jo:'じょ',
+    bya:'びゃ',byu:'びゅ',byo:'びょ',pya:'ぴゃ',pyu:'ぴゅ',pyo:'ぴょ',
+    shi:'し',chi:'ち',tsu:'つ',fu:'ふ',ji:'じ',si:'し',ti:'ち',tu:'つ',hu:'ふ',zi:'じ',
+    ka:'か',ki:'き',ku:'く',ke:'け',ko:'こ',sa:'さ',su:'す',se:'せ',so:'そ',ta:'た',te:'て',to:'と',
+    na:'な',ni:'に',nu:'ぬ',ne:'ね',no:'の',ha:'は',hi:'ひ',he:'へ',ho:'ほ',ma:'ま',mi:'み',mu:'む',me:'め',mo:'も',
+    ya:'や',yu:'ゆ',yo:'よ',ra:'ら',ri:'り',ru:'る',re:'れ',ro:'ろ',wa:'わ',wo:'を',ga:'が',gi:'ぎ',gu:'ぐ',ge:'げ',go:'ご',
+    za:'ざ',zu:'ず',ze:'ぜ',zo:'ぞ',da:'だ',de:'で',do:'ど',ba:'ば',bi:'び',bu:'ぶ',be:'べ',bo:'ぼ',
+    pa:'ぱ',pi:'ぴ',pu:'ぷ',pe:'ぺ',po:'ぽ',a:'あ',i:'い',u:'う',e:'え',o:'お',
+    nn:'ん',n:'ん','-':'ー'
+  };
+  const keys=Object.keys(map).sort((a,b)=>b.length-a.length);
+  let out='',i=0,s=String(input||'').toLowerCase();
+  while(i<s.length){
+    if(i+1<s.length && s[i]===s[i+1] && !'aiueon'.includes(s[i])){out+='っ';i++;continue;}
+    if(s[i]==='n' && i+1<s.length && !'aiueoyn'.includes(s[i+1])){out+='ん';i++;continue;}
+    const key=keys.find(k=>s.startsWith(k,i));
+    if(key){out+=map[key];i+=key.length;}else{i++;}
+  }
+  return out;
 }
 function levenshtein(a,b) {
   const row=Array.from({length:b.length+1},(_,i)=>i);
   for(let i=1;i<=a.length;i++){let prev=row[0];row[0]=i;for(let j=1;j<=b.length;j++){const old=row[j];row[j]=Math.min(row[j]+1,row[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=old;}}
   return row[b.length];
 }
-
+function ngramScore(input,word) {
+  if(!input||!word)return 0;
+  let score=word.startsWith(input)?8:word.includes(input)?4:0;
+  for(let n=1;n<=3;n++){
+    const grams=new Set();
+    for(let i=Math.max(0,input.length-12);i+n<=input.length;i++)grams.add(input.slice(i,i+n));
+    for(let i=0;i+n<=word.length;i++)if(grams.has(word.slice(i,i+n)))score+=n*.22;
+  }
+  score-=levenshtein(input.slice(-Math.min(input.length,10)),word.slice(0,Math.min(input.length,10)))*.18;
+  return score;
+}
+function languageSuggestions() {
+  const bridge=getBridge(),taps=bridge.getTaps();
+  const input=taps.map(t=>t.groundTruth||t.candidates?.[0]?.char||'').join('').toLowerCase();
+  if(!input){$('ngramOutput').textContent='入力候補がありません。打鍵候補または正解ラベルを記録してください。';return;}
+  const isJapanese=$('language').value==='ja';
+  if(isJapanese){
+    const kana=romajiToKana(input);
+    const words=['こんにちは','ありがとう','おはよう','こんばんは','すみません','お願いします','おねがい','にほんご','えいご','きょう','あした','きのう','でんわ','すまほ','きーぼーど','しゃしん','どうが','かめら','せってい','じょうほう','じかん','てすと','たいぴんぐ','あいぱっど','あいふぉん','がめん','もじ','入力','文字','映像','画面'];
+    const scored=words.map(word=>({word,score:ngramScore(kana,word)})).sort((a,b)=>b.score-a.score).slice(0,6);
+    $('ngramOutput').textContent='ローマ字: '+input+' → かな: '+(kana||'（変換途中）')+'\n候補: '+scored.map(x=>x.word).join(' · ')+'\n※内蔵ローカル語彙による補助候補です。';
+  } else {
+    const words=['the','that','this','there','their','hello','help','world','phone','keyboard','typing','test','time','good','great','thanks','thank','you','your','what','when','where','which','with','from','have','will','would','could','please','apple','ipad','iphone','camera','video','computer','screen','key','quick','brown','fox','jump','over','about','after','again','because','before','between','make','work','want','need','like','see','look','how','are','is','was','to','of','in','on','and','for','not','can','do','my','we','it','as','at','be'];
+    const scored=words.map(word=>({word,score:ngramScore(input,word)})).sort((a,b)=>b.score-a.score).slice(0,6);
+    $('ngramOutput').textContent='入力: '+input+'\n候補: '+scored.map(x=>x.word).join(' · ')+'\n※内蔵ローカル語彙による補助候補です。';
+  }
+}
 function vectorFor(tap) {
   const p=tap.correctedCoord||tap.rawCoord||{x:.5,y:.5};
   const f=tap.features||{};
