@@ -57,25 +57,46 @@ class ReconstructionEngine {
         val q: FloatArray
     ) {
         fun cameraToWorld(x: Float, y: Float, z: Float): FloatArray {
-            val rotated = rotate(q[0], q[1], q[2], q[3], x, y, z)
-            return floatArrayOf(rotated[0] + t[0], rotated[1] + t[1], rotated[2] + t[2])
+            val out = FloatArray(3)
+            cameraToWorldInto(x, y, z, out)
+            return out
         }
 
-        fun worldToCamera(x: Float, y: Float, z: Float): FloatArray =
-            rotate(-q[0], -q[1], -q[2], q[3], x - t[0], y - t[1], z - t[2])
+        /** Allocation-free variant used in the inner stereo matching loop. */
+        fun cameraToWorldInto(x: Float, y: Float, z: Float, out: FloatArray) {
+            rotateInto(q[0], q[1], q[2], q[3], x, y, z, out)
+            out[0] += t[0]
+            out[1] += t[1]
+            out[2] += t[2]
+        }
+
+        fun worldToCamera(x: Float, y: Float, z: Float): FloatArray {
+            val out = FloatArray(3)
+            worldToCameraInto(x, y, z, out)
+            return out
+        }
+
+        /** Allocation-free inverse transform for repeated reprojection. */
+        fun worldToCameraInto(x: Float, y: Float, z: Float, out: FloatArray) {
+            rotateInto(-q[0], -q[1], -q[2], q[3], x - t[0], y - t[1], z - t[2], out)
+        }
 
         fun forward(): FloatArray = rotate(q[0], q[1], q[2], q[3], 0f, 0f, -1f)
 
         companion object {
             private fun rotate(qx: Float, qy: Float, qz: Float, qw: Float, x: Float, y: Float, z: Float): FloatArray {
+                val out = FloatArray(3)
+                rotateInto(qx, qy, qz, qw, x, y, z, out)
+                return out
+            }
+
+            private fun rotateInto(qx: Float, qy: Float, qz: Float, qw: Float, x: Float, y: Float, z: Float, out: FloatArray) {
                 val tx = 2f * (qy * z - qz * y)
                 val ty = 2f * (qz * x - qx * z)
                 val tz = 2f * (qx * y - qy * x)
-                return floatArrayOf(
-                    x + qw * tx + qy * tz - qz * ty,
-                    y + qw * ty + qz * tx - qx * tz,
-                    z + qw * tz + qx * ty - qy * tx
-                )
+                out[0] = x + qw * tx + qy * tz - qz * ty
+                out[1] = y + qw * ty + qz * tx - qx * tz
+                out[2] = z + qw * tz + qx * ty - qy * tx
             }
         }
     }
@@ -92,8 +113,8 @@ class ReconstructionEngine {
         val grey: ByteArray,
         val rgb: IntArray
     ) {
-        fun sampleGrey(x: Float, y: Float): Float? {
-            if (x < 0f || y < 0f || x >= width - 1f || y >= height - 1f) return null
+        fun sampleGrey(x: Float, y: Float): Float {
+            if (x < 0f || y < 0f || x >= width - 1f || y >= height - 1f) return Float.NaN
             val x0 = x.toInt()
             val y0 = y.toInt()
             val dx = x - x0
@@ -455,9 +476,11 @@ class ReconstructionEngine {
         val inverseNear = 1f / MAX_DEPTH_METRES
         val inverseFar = 1f / MIN_DEPTH_METRES
         val patch = IntArray(9)
-        val sourceCosts = FloatArray(sources.size)
-        val sourcePointsX = FloatArray(9)
-        val sourcePointsY = FloatArray(9)
+        // Reuse these scratch arrays for every pixel / depth / source image. Allocating arrays inside patchCost
+        // creates tens of millions of short-lived objects on a phone and causes severe GC pressure.
+        val sampleScratch = FloatArray(9)
+        val worldScratch = FloatArray(3)
+        val cameraScratch = FloatArray(3)
 
         var row = PATCH_RADIUS
         while (row < height - PATCH_RADIUS) {
@@ -490,8 +513,10 @@ class ReconstructionEngine {
                         var valid = 0
                         var good = 0
                         for (sourceIndex in sources.indices) {
-                            val cost = patchCost(reference, sources[sourceIndex], col, row, trialDepth, patch, sourcePointsX, sourcePointsY)
-                            sourceCosts[sourceIndex] = cost
+                            val cost = patchCost(
+                                reference, sources[sourceIndex], col, row, trialDepth, patch,
+                                sampleScratch, worldScratch, cameraScratch
+                            )
                             if (cost.isFinite()) {
                                 valid++
                                 if (cost < 0.48f) good++
@@ -531,10 +556,10 @@ class ReconstructionEngine {
         y: Int,
         zDepth: Float,
         referencePatch: IntArray,
-        scratchX: FloatArray,
-        scratchY: FloatArray
+        samples: FloatArray,
+        worldScratch: FloatArray,
+        cameraScratch: FloatArray
     ): Float {
-        val samples = FloatArray(9)
         var sum = 0f
         var sumSq = 0f
         var index = 0
@@ -542,18 +567,17 @@ class ReconstructionEngine {
             for (dx in -PATCH_RADIUS..PATCH_RADIUS) {
                 val px = (x + dx - reference.cx) / reference.fx * zDepth
                 val py = (reference.cy - (y + dy)) / reference.fy * zDepth
-                val world = reference.pose.cameraToWorld(px, py, -zDepth)
-                val camera = source.pose.worldToCamera(world[0], world[1], world[2])
-                val forwardDepth = -camera[2]
+                reference.pose.cameraToWorldInto(px, py, -zDepth, worldScratch)
+                source.pose.worldToCameraInto(worldScratch[0], worldScratch[1], worldScratch[2], cameraScratch)
+                val forwardDepth = -cameraScratch[2]
                 if (forwardDepth <= 0.05f) return Float.POSITIVE_INFINITY
-                val u = source.fx * camera[0] / forwardDepth + source.cx
-                val v = source.cy - source.fy * camera[1] / forwardDepth
-                val value = source.sampleGrey(u, v) ?: return Float.POSITIVE_INFINITY
+                val u = source.fx * cameraScratch[0] / forwardDepth + source.cx
+                val v = source.cy - source.fy * cameraScratch[1] / forwardDepth
+                val value = source.sampleGrey(u, v)
+                if (!value.isFinite()) return Float.POSITIVE_INFINITY
                 samples[index] = value
                 sum += value
                 sumSq += value * value
-                scratchX[index] = u
-                scratchY[index] = v
                 index++
             }
         }
