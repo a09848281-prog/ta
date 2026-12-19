@@ -429,6 +429,9 @@ window.TypingVisionBridge = {
   setCorners:(points)=>{corners=points.map(p=>({x:p.x,y:p.y}));updateHomography();drawOverlay();},
   setTapFeatures:(index,features)=>{if(!taps[index])return;taps[index].features={...(taps[index].features||{}),...features};refreshAll();},
   setTemporalProb:(index,prob)=>{if(!taps[index]||!Array.isArray(prob))return;taps[index].temporalProb=prob.slice();refreshAll();},
+  setTemporalBatch:(list)=>{if(!Array.isArray(list))return;list.forEach((p,i)=>{if(taps[i]&&Array.isArray(p))taps[i].temporalProb=p.slice();});refreshAll();},
+  getTemporalState:()=>window.__tvTemporalState||null,
+  setTemporalState:(value)=>{window.__tvTemporalState=value||null;},
   resetAutoTaps:()=>{$('autoTapCount').textContent='0';}
 };
 window.addEventListener('tv:detected-tap',ev=>{
@@ -444,17 +447,17 @@ window.addEventListener('tv:audio-peak',ev=>{
 
 function buildResults(){
  const labeled=taps.filter(t=>t.groundTruth);const before=reliabilityData(false),after=reliabilityData(true);
- return{schemaVersion:'1.0.0',language:$('language').value,deviceProfile:$('device').value,totalTaps:taps.length,calibration:{temperatures, fusionMode:'linear',weights:ensembleWeights,affine},metrics:{nllBefore:Number($('nllBefore').textContent)||null,nllAfter:Number($('nllAfter').textContent)||null,eceBefore:Number($('eceBefore').textContent)||null,eceAfter:Number($('eceAfter').textContent)||null,top1:labeled.length?after.corr.filter(Boolean).length/labeled.length:null,top3:labeled.length?labeled.filter(t=>rankForTap(t).candidates.slice(0,3).some(c=>c.char===t.groundTruth)).length/labeled.length:null},taps:taps.map((t,i)=>({tapIndex:i+1,time:t.time,groundTruth:t.groundTruth,rawCoord:t.rawCoord,correctedCoord:t.correctedCoord,candidates:rankForTap(t).candidates.slice(0,8).map(c=>({char:c.char,prob:Number(c.prob.toFixed(6))}))}))};
+ return{schemaVersion:'1.0.0',language:$('language').value,deviceProfile:$('device').value,totalTaps:taps.length,calibration:{temperatures, fusionMode:'linear',weights:ensembleWeights,affine},metrics:{nllBefore:Number($('nllBefore').textContent)||null,nllAfter:Number($('nllAfter').textContent)||null,eceBefore:Number($('eceBefore').textContent)||null,eceAfter:Number($('eceAfter').textContent)||null,top1:labeled.length?after.corr.filter(Boolean).length/labeled.length:null,top3:labeled.length?labeled.filter(t=>rankForTap(t).candidates.slice(0,3).some(c=>c.char===t.groundTruth)).length/labeled.length:null},taps:taps.map((t,i)=>({tapIndex:i+1,time:t.time,groundTruth:t.groundTruth,rawCoord:t.rawCoord,correctedCoord:t.correctedCoord,features:t.features||null,temporalProb:t.temporalProb||null,candidates:rankForTap(t).candidates.slice(0,8).map(c=>({char:c.char,prob:Number(c.prob.toFixed(6))}))}))};
 }
 function saveBlob(name,data,type){
  const blob=new Blob([data],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function exportResults(){saveBlob('typing-vision-results.json',JSON.stringify(buildResults(),null,2),'application/json');}
-function snapshotProfile(){return{schemaVersion:'1.0.0',profileName,settings:{language:$('language').value,device:$('device').value,fps:Number($('fpsInput').value)},corners,affine,temperatures,ensembleWeights,headWeights,trainingHistory,taps:taps.map(t=>({tapIndex:t.tapIndex,time:t.time,groundTruth:t.groundTruth,rawCoord:t.rawCoord,correctedCoord:t.correctedCoord,features:t.features,temporalProb:t.temporalProb}))};}
+function snapshotProfile(){return{schemaVersion:'1.0.0',profileName,settings:{language:$('language').value,device:$('device').value,fps:Number($('fpsInput').value)},corners,affine,temperatures,ensembleWeights,headWeights,trainingHistory,temporalState:window.TypingVisionBridge?.getTemporalState?.()||null,taps:taps.map(t=>({tapIndex:t.tapIndex,time:t.time,groundTruth:t.groundTruth,rawCoord:t.rawCoord,correctedCoord:t.correctedCoord,features:t.features,temporalProb:t.temporalProb}))};}
 function applyProfile(p){
  profileName=p.profileName||'imported';$('profileName').value=profileName;
  if(p.settings){$('language').value=p.settings.language||'ja';$('device').value=p.settings.device||'ipad-qwerty-landscape';$('fpsInput').value=p.settings.fps||60;}
- corners=p.corners||null;affine=p.affine||{a:1,b:0,c:0,d:0,e:1,f:0};temperatures=p.temperatures||{coord:1,head:1};ensembleWeights=p.ensembleWeights||{coord:.7,head:.3};headWeights=p.headWeights||null;trainingHistory=p.trainingHistory||[];taps=(p.taps||[]).map(t=>({...t,features:t.features||featuresFor(t.rawCoord.x,t.rawCoord.y),temporalProb:t.temporalProb}));updateHomography();updateKeys();refreshAll();drawLoss();
+ corners=p.corners||null;affine=p.affine||{a:1,b:0,c:0,d:0,e:1,f:0};temperatures=p.temperatures||{coord:1,head:1};ensembleWeights=p.ensembleWeights||{coord:.7,head:.3};headWeights=p.headWeights||null;trainingHistory=p.trainingHistory||[];window.TypingVisionBridge?.setTemporalState?.(p.temporalState||null);taps=(p.taps||[]).map(t=>({...t,features:t.features||featuresFor(t.rawCoord.x,t.rawCoord.y),temporalProb:t.temporalProb}));updateHomography();updateKeys();refreshAll();drawLoss();
 }
 function openDb(){
  return new Promise(resolve=>{if(!('indexedDB'in window)){resolve(null);return;}const req=indexedDB.open('TypingVisionLab',1);req.onupgradeneeded=()=>{req.result.createObjectStore('profiles',{keyPath:'name'});};req.onsuccess=()=>{db=req.result;resolve(db);};req.onerror=()=>resolve(null);});
