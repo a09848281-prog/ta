@@ -249,6 +249,8 @@ class MainActivity : Activity() {
             session.configure(config)
             if (currentStore != null && !projectSaved) currentStore?.deleteTemporaryData()
             currentStore = ScanDataStore(this)
+            builtPreviewFile = null
+            builtPlyFile = null
             projectSaved = false
             renderer.clearPoints()
             renderer.setQuality(selectedQuality)
@@ -325,18 +327,40 @@ class MainActivity : Activity() {
     }
 
     private fun discardUnsavedScan() {
-        if (scanning) return
+        if (scanning || isSaving || isBuildingModel) return
         if (projectSaved) {
             showError("保存済みデータはこの画面から削除しません。")
             return
         }
-        currentStore?.deleteTemporaryData()
-        currentStore = null
-        renderer.clearPoints()
-        projectSaved = false
-        countText.text = "点群 0 点　/　画像 0 枚"
-        statusText.text = "未保存スキャンを破棄しました。"
+        val store = currentStore ?: run {
+            showError("破棄する未保存データがありません。")
+            return
+        }
+        isSaving = true
         updateControls()
+        statusText.text = "未保存データを安全に破棄しています…"
+        Thread({
+            try {
+                store.deleteTemporaryData()
+                runOnUiThread {
+                    if (currentStore === store) currentStore = null
+                    glView.queueEvent { renderer.clearPoints() }
+                    builtPreviewFile = null
+                    builtPlyFile = null
+                    projectSaved = false
+                    isSaving = false
+                    countText.text = "点群 0 点　/　画像 0 枚"
+                    statusText.text = "未保存スキャンを破棄しました。"
+                    updateControls()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isSaving = false
+                    updateControls()
+                    showError("一時データを安全に削除できませんでした: ${e.localizedMessage ?: e.javaClass.simpleName}")
+                }
+            }
+        }, "offline-scan-discard").start()
     }
 
     private fun startReconstruction() {
