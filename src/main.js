@@ -166,7 +166,7 @@ function detectQuadrilateral() {
 }
 
 function getOrt() {
-  ort.env.wasm.wasmPaths = localPath('vendor/ort/');
+  ort.env.wasm.wasmPaths = {mjs:localPath('vendor/ort/ort-wasm-simd-threaded.jsep.mjs'),wasm:localPath('vendor/ort/ort-wasm-simd-threaded.jsep.wasm')};
   ort.env.wasm.numThreads = Math.max(1,Math.min(2,(navigator.hardwareConcurrency||2)-1));
   return ort;
 }
@@ -258,7 +258,7 @@ async function loadOcr() {
   state.ocr=await createWorker('eng+jpn',1,{
     workerPath:localPath('vendor/tesseract/worker.min.js'),
     langPath:localPath('lang'),
-    corePath:localPath('vendor/tesseract/'),
+    corePath:localPath('vendor/tesseract/tesseract-core-simd-lstm.wasm.js'),
     gzip:false,
     logger:m=>{if(m.status)progress('OCR: '+m.status+' '+Math.round((m.progress||0)*100)+'%');}
   });
