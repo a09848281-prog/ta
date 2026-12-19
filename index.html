@@ -151,6 +151,20 @@ input[type=checkbox]{accent-color:#38bdf8}
         <div class="metric"><b id="autoTapCount">0</b><span>自動検出打鍵</span></div>
       </div>
       <div class="row" style="margin:10px 0"><button id="initAi" class="primary">モデル初期化</button><button id="startAi">自動解析開始</button><button id="stopAi">停止</button></div>
+      <div class="field" style="margin-top:10px">
+        <label for="scanFps">録画全体のフレーム走査 FPS（iPadは15〜30推奨）</label>
+        <select id="scanFps">
+          <option value="10">10 FPS · 軽量</option>
+          <option value="15" selected>15 FPS · iPad向け標準</option>
+          <option value="30">30 FPS · 高精度</option>
+          <option value="60">60 FPS · 時間・負荷大</option>
+        </select>
+      </div>
+      <div class="row" style="margin:8px 0">
+        <button id="scanVideo" class="primary">動画全体をフレーム走査</button>
+        <button id="cancelScan">走査停止</button>
+      </div>
+      <div class="tiny">停止中の録画を指定FPSで順番にシークして解析します。通常再生のフレーム落ちに依存しません。長い動画・60FPS設定は時間がかかります。
       <div class="divider"></div>
       <div class="row between"><span class="tiny">① 端末・キーボード領域</span><span id="layer1" class="pill">未初期化</span></div>
       <button id="autoQuad" style="width:100%;margin-top:6px">映像の輪郭から4隅候補を検出</button>
