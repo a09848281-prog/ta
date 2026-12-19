@@ -357,10 +357,8 @@ function trainTemporal() {
     history.push({loss:loss/samples.length,accuracy:correct/samples.length});
   }
   state.temporalWeights=weights;state.temporalKeys=keys.map(k=>k.c);bridge.setTemporalState({weights,keys:state.temporalKeys});
-  taps.forEach((t,i)=>{
-    const p=softmax(weights.map(row=>row.reduce((s,w,j)=>s+w*vectorFor(t)[j],0)));
-    bridge.setTemporalProb(i,p);
-  });
+  const temporalOutput=taps.map(t=>softmax(weights.map(row=>row.reduce((s,w,j)=>s+w*vectorFor(t)[j],0))));
+  bridge.setTemporalBatch(temporalOutput);
   $('temporalStatus').textContent='学習済み · '+samples.length+'ラベル · 40 epoch';
   $('temporalOutput').textContent='最終Loss '+history.at(-1).loss.toFixed(3)+' / Accuracy '+(history.at(-1).accuracy*100).toFixed(1)+'%';
   status('layer6','個人データで学習済み','ok');
