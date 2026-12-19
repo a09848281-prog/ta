@@ -1,4 +1,4 @@
-const CACHE_NAME='tv-static-v1';
+const CACHE_NAME='tv-static-v2';
 const ASSET_PATH=/\/(models|vendor|lang)\//;
 const CACHEABLE_DESTINATIONS=new Set(['document','script','style','worker','wasm','font']);
 
