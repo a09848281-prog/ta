@@ -497,8 +497,12 @@ function sequenceRanking(){
   beam=[...best.values()].sort((a,b)=>b.logp-a.logp).slice(0,100);
  }
  if(!beam.length)return[];
- const top=beam.slice(0,8),max=top[0].logp,weights=top.map(x=>Math.exp(x.logp-max)),sum=weights.reduce((a,b)=>a+b,0)||1;
- return top.map((x,i)=>({text:x.text,prob:weights[i]/sum,logp:x.logp}));
+ const top=beam.slice(0,8);
+ const logMass=taps.reduce((sum,t)=>{
+  const mass=rankForTap(t).candidates.slice(0,7).reduce((s,c)=>s+c.prob,0);
+  return sum+Math.log(Math.max(EPS,mass));
+ },0);
+ return top.map(x=>({text:x.text,prob:Math.min(1,Math.exp(x.logp-logMass)),logp:x.logp}));
 }
 function renderSimpleResults(){
  const host=$('simpleResults');if(!host)return;
@@ -517,7 +521,7 @@ function renderSimpleResults(){
   ranked.forEach((c,j)=>{html+='<span class="tap-candidate"><small>'+(j+1)+'</small><b>'+escapeHtml(c.char===' '?'␣':c.char)+'</b><small>'+(c.prob*100).toFixed(1)+'%</small></span>';});
   html+='</div></div>';
  });
- html+='<p class="result-footnote">各打鍵の確率は、映像内の指先位置・動き・補助特徴から計算した候補内の相対値です。入力全体の確率は、表示した上位候補内で正規化しています。手やキーボードが隠れている場合は候補が不確かになります。</p>';
+ html+='<p class="result-footnote">各打鍵の確率は、映像内の指先位置・動き・補助特徴から計算した候補内の相対値です。入力全体の確率は、各打鍵の上位7文字候補から計算した同時確率です。表示上位8候補の合計が100%にならない場合があります。手やキーボードが隠れている場合は候補が不確かになります。</p>';
  host.innerHTML=html;
 }
 function targetFor(char){const k=currentKeys.find(k=>k.c===char);return k?{x:k.x,y:k.y}:null;}
