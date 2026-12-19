@@ -444,7 +444,7 @@ class MainActivity : Activity() {
     @Deprecated("Handled for compatibility with the platform document picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_CREATE_PLY || resultCode != RESULT_OK) return
+        if ((requestCode != REQUEST_CREATE_PLY && requestCode != REQUEST_CREATE_MESH_PLY) || resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         try {
             val output = contentResolver.openOutputStream(uri)
