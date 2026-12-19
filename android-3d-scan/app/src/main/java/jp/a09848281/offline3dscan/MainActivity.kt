@@ -112,6 +112,9 @@ class MainActivity : Activity() {
                         statusText.text = message
                         countText.text = "点群 ${points} 点　/　画像 ${frames} 枚　/　方向 ${coverage.observedPercent}% 観測"
                         coverageView.update(coverage)
+                        // The async frame writer updates the successfully-saved frame count after stopScan().
+                        // Refresh controls here so the Build button becomes available when three photos land.
+                        if (::buildModelButton.isInitialized) updateControls()
                     }
                 }
             )
