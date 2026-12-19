@@ -60,7 +60,7 @@ class ScanDataStore(context: Context) {
         }
     }
 
-    fun saveProject(points: List<ScanPoint>, quality: String): File {
+    fun saveProject(points: List<ScanPoint>, quality: String, coverage: CoverageSnapshot? = null): File {
         io.submit { }.get() // Finish queued frame writes before writing the manifest.
         val model = File(root, "pointcloud.ply")
         model.outputStream().use { PLYWriter.write(points, it) }
@@ -71,7 +71,8 @@ class ScanDataStore(context: Context) {
           "sourceFrameCount": ${frameCount},
           "geometry": "sparse_arcore_feature_point_cloud",
           "hasMesh": false,
-          "hasTexture": false
+          "hasTexture": false,
+          "coverage": ${coverage?.toJson() ?: "null"}
         }""".trimIndent()
         File(root, "manifest.json").writeText(manifest)
         return root
