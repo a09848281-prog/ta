@@ -116,18 +116,21 @@ object TexturedObjExporter {
             val triangles = readIntLe(input)
             repeat(triangles) {
                 val textureId = readIntLe(input)
-                val positions = Array(3) { FloatArray(3) }
-                val uvs = Array(3) { FloatArray(2) }
+                // Reuse fixed scratch arrays; a large OBJ can contain hundreds of thousands of faces.
+                val positions = FloatArray(9)
+                val uvs = FloatArray(6)
                 var observed = true
                 for (corner in 0..2) {
-                    positions[corner][0] = readFloatLe(input)
-                    positions[corner][1] = readFloatLe(input)
-                    positions[corner][2] = readFloatLe(input)
+                    val positionOffset = corner * 3
+                    val uvOffset = corner * 2
+                    positions[positionOffset] = readFloatLe(input)
+                    positions[positionOffset + 1] = readFloatLe(input)
+                    positions[positionOffset + 2] = readFloatLe(input)
                     // Vertex colour is retained in the preview / PLY; OBJ uses the source photograph material.
                     repeat(3) { readFloatLe(input) }
                     if (readFloatLe(input) < 0.5f) observed = false
-                    uvs[corner][0] = readFloatLe(input)
-                    uvs[corner][1] = 1f - readFloatLe(input) // OBJ texture V origin is bottom-left.
+                    uvs[uvOffset] = readFloatLe(input)
+                    uvs[uvOffset + 1] = 1f - readFloatLe(input) // OBJ texture V origin is bottom-left.
                 }
 
                 if (textureId != currentMaterial) {
@@ -140,12 +143,13 @@ object TexturedObjExporter {
                     currentGroup = group
                 }
                 for (corner in 0..2) {
-                    val p = positions[corner]
-                    writer.append("v ").append(p[0].toString()).append(' ')
-                        .append(p[1].toString()).append(' ').append(p[2].toString()).appendLine()
-                    val uv = uvs[corner]
-                    writer.append("vt ").append(uv[0].coerceIn(0f, 1f).toString()).append(' ')
-                        .append(uv[1].coerceIn(0f, 1f).toString()).appendLine()
+                    val positionOffset = corner * 3
+                    val uvOffset = corner * 2
+                    writer.append("v ").append(positions[positionOffset].toString()).append(' ')
+                        .append(positions[positionOffset + 1].toString()).append(' ')
+                        .append(positions[positionOffset + 2].toString()).appendLine()
+                    writer.append("vt ").append(uvs[uvOffset].coerceIn(0f, 1f).toString()).append(' ')
+                        .append(uvs[uvOffset + 1].coerceIn(0f, 1f).toString()).appendLine()
                 }
                 writer.append("f ")
                     .append("$vertexIndex/$vertexIndex ")
