@@ -54,7 +54,7 @@ function emitTap(tip, features, id) {
   const t = video.currentTime || 0;
   if (!getBridge().isInsideKeyboard(tip.x,tip.y)) return;
   const previousTap = state.lastTapByFinger.get(id) ?? -Infinity;
-  if (t - previousTap < 0.11) return;
+  if (t - previousTap < 0.06) return;
   state.lastTapByFinger.set(id,t);
   state.lastTapTime = t;
   state.lastTip = {x:tip.x,y:tip.y,z:tip.z};
@@ -749,7 +749,7 @@ function bind() {
     $('simpleVideoStatus').textContent=state.modelsReady?'準備完了':'準備中…';
   });
   $('simpleResultsButton').addEventListener('click',()=>{
-    if(!state.analysisComplete)return;
+    if(!state.analysisComplete&&!getBridge().getTaps().length)return;
     getBridge().renderResults();
     $('simpleResults').hidden=false;
     $('simpleResults').scrollIntoView({behavior:'smooth',block:'start'});
