@@ -44,6 +44,55 @@ footer{max-width:1500px;margin:0 auto;padding:0 20px 25px;color:#71869f;font-siz
 input[type=checkbox]{accent-color:#38bdf8}
 @media(max-width:1100px){main{grid-template-columns:250px minmax(0,1fr)}main>section:last-child{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}.results-panel{grid-column:1/-1}}
 @media(max-width:760px){header{padding:12px 14px}main{display:flex;flex-direction:column;padding:10px;width:100%}main>section,.panel{width:100%}main>section:last-child{display:flex}.stage{max-height:48vh}.dropzone{align-items:flex-start;flex-direction:column}.workspace-head{align-items:flex-start;flex-direction:column}.time{margin-left:0}}
+<style id="simple-ui-style">
+main.app-main{max-width:920px;display:flex;flex-direction:column;gap:12px;padding:12px}
+main.app-main>details,main.app-main>section{width:100%;min-width:0}
+main.app-main>section{display:flex;flex-direction:column;gap:12px}
+main.app-main .panel{width:100%}
+.simple-home{background:linear-gradient(145deg,#17283d,#101b2b);border-color:#35516d}
+.simple-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.simple-heading h2{margin:0;font-size:19px;color:#f4f8ff}
+.simple-heading p{margin:3px 0 0;color:#a8bdd3;font-size:12px}
+.simple-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}
+.simple-steps>div{display:flex;align-items:center;gap:7px;background:#0d1929;border:1px solid #2d415a;border-radius:9px;padding:9px;min-width:0}
+.simple-steps b{background:#0e7490;color:white;border-radius:50%;width:23px;height:23px;display:grid;place-items:center;flex:none}
+.simple-steps span{font-size:11px;line-height:1.3;color:#dbeafe}
+.simple-fields{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(220px,.9fr);gap:12px;align-items:end}
+.simple-fields .field{margin:0}
+.simple-file{display:flex;align-items:center;justify-content:center;position:relative;min-height:43px;border:1px dashed #5c7895;border-radius:9px;background:#0b1727;color:#e0f2fe;padding:8px;overflow:hidden}
+.simple-file input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.simple-actions{display:grid;grid-template-columns:1fr 1.3fr auto;gap:8px;margin-top:14px}
+.simple-actions button{min-height:46px;font-weight:700}
+.simple-actions #simpleAnalyze{font-size:16px}
+.secondary-action{background:#1d4057;border-color:#3b7897}
+.simple-progress{background:#0b1727;border:1px solid #29405a;border-radius:9px;padding:10px 12px;margin-top:10px;color:#d7e7f6;font-size:12px;min-height:42px}
+.simple-note{font-size:11px;color:#8fa6bf;margin:8px 0 0}
+.advanced-drawer{border:1px solid #2b4058;border-radius:12px;background:#101b2b;padding:0 12px}
+.advanced-drawer>summary{cursor:pointer;list-style:none;padding:12px 2px;color:#c7d9eb;font-size:12px;font-weight:650}
+.advanced-drawer>summary::-webkit-details-marker{display:none}
+.advanced-drawer>summary:after{content:'＋';float:right;color:#8fb5d3}
+.advanced-drawer[open]>summary:after{content:'−'}
+.advanced-drawer>aside,.advanced-drawer>.panel{margin:0 0 12px;box-shadow:none}
+.advanced-drawer>aside{border:none;padding:4px 0;background:transparent}
+.advanced-drawer .panel{padding:12px}
+.app-main .workspace{padding:12px}
+.app-main .workspace-head h2{font-size:14px}
+.app-main .dropzone{display:none}
+.app-main .controls button:not(#playPause){display:none}
+.app-main .controls{margin-top:8px}
+.app-main .timeline{margin-top:4px}
+.app-main #autoPanel .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:650px){
+  main.app-main{padding:8px}
+  .simple-heading{align-items:flex-start;flex-direction:column}
+  .simple-fields{grid-template-columns:1fr}
+  .simple-steps span{font-size:10px}
+  .simple-steps>div{padding:7px 5px;gap:5px}
+  .simple-actions{grid-template-columns:1fr 1.2fr}
+  .simple-actions #simpleStop{grid-column:1/-1;min-height:36px}
+  .stage{max-height:45vh}
+}
+</style>
 </style>
 </head>
 <body>
@@ -51,7 +100,33 @@ input[type=checkbox]{accent-color:#38bdf8}
   <div class="brand"><div class="logo">TV</div><div><h1>Typing Vision Lab</h1><p>Local video analysis · Calibration · Candidate ranking</p></div></div>
   <div class="status"><i class="dot"></i><span id="privacyStatus">端末内処理モード</span></div>
 </header>
-<main>
+<main class="app-main">
+<div class="panel simple-home">
+  <div class="simple-heading"><div><h2>かんたん動画解析</h2><p>画面の案内どおりに進めるだけです。</p></div><span id="simpleVideoStatus" class="pill">動画未選択</span></div>
+  <div class="simple-steps">
+    <div><b>1</b><span>動画を選ぶ</span></div>
+    <div><b>2</b><span>キーボードの範囲を指定</span></div>
+    <div><b>3</b><span>解析スタート</span></div>
+  </div>
+  <div class="simple-fields">
+    <div class="field"><label>解析する動画</label><div class="simple-file"><input id="videoFile" type="file" accept="video/*"><span>動画ファイルを選択</span></div></div>
+    <div class="field"><label for="device">デバイス / 配列</label><select id="device">
+      <option value="phone-flick">スマホ：日本語フリック（12キー）</option>
+      <option value="phone-ja-qwerty">スマホ：ローマ字QWERTY</option>
+      <option value="phone-en-qwerty">スマホ：英語QWERTY</option>
+      <option value="ipad-qwerty-landscape">iPad：フルQWERTY（横向き）</option>
+      <option value="ipad-qwerty-portrait">iPad：フルQWERTY（縦向き）</option>
+      <option value="ipad-split">iPad：分割 / フローティング</option>
+    </select></div>
+  </div>
+  <div class="simple-actions">
+    <button id="simpleCorner" class="secondary-action" disabled>② 範囲を指定する</button>
+    <button id="simpleAnalyze" class="primary" disabled>③ 解析スタート</button>
+    <button id="simpleStop" disabled>停止</button>
+  </div>
+  <div id="simpleProgress" class="simple-progress">まず動画ファイルを選んでください。</div>
+  <p class="simple-note">動画はこの端末内で処理され、外部へアップロードされません。</p>
+</div>
   <aside class="panel">
     <h2>解析設定</h2>
     <div class="field"><label for="language">入力言語</label><select id="language"><option value="ja">日本語</option><option value="en">English</option></select></div>
@@ -90,7 +165,7 @@ input[type=checkbox]{accent-color:#38bdf8}
   <section>
     <div class="panel workspace">
       <div class="workspace-head"><h2>映像ワークスペース</h2><span id="videoStatus" class="pill">動画未読込</span></div>
-      <div class="dropzone"><div><b>解析する録画映像を選択</b><div class="tiny">動画はブラウザ内だけで処理され、アップロードされません。</div></div><input id="videoFile" type="file" accept="video/*"></div>
+      <div class="dropzone" style="display:none"><input id="videoFile" type="file" accept="video/*"></div>
       <div class="stage-wrap"><div class="stage" id="stage">
         <video id="video" playsinline preload="metadata"></video>
         <canvas id="overlay"></canvas>
@@ -101,12 +176,15 @@ input[type=checkbox]{accent-color:#38bdf8}
         <button id="addTap" class="primary" disabled>現在位置を打鍵として記録</button><span id="timeLabel" class="time">00:00.000</span>
       </div>
       <input id="timeline" class="timeline" type="range" min="0" max="1000" value="0" disabled>
-      <div class="instructions">操作：動画を一時停止し、キーボード上の打鍵位置を映像上でタップすると、その時刻の打鍵候補を追加します。「現在位置を打鍵として記録」でも追加できます。自動解析は「7層ローカルAI解析」パネルから開始できます。検出された打鍵候補は候補一覧で必ず確認し、必要に応じて正解ラベルを修正してください。</div>
+      <div class="instructions">操作：動画を一時停止し、キーボード上の打鍵位置を映像上でタップすると、その時刻の打鍵候補を追加します。「現在位置を打鍵として記録」でも追加できます。解析後、画面下の結果を確認してください。</div>
     </div>
+    <details class="advanced-drawer"><summary>検出した打鍵を見る</summary>
     <div class="panel">
       <div class="workspace-head"><h2>打鍵タイムライン</h2><div class="row"><span id="tapCount" class="pill">0 taps</span><button id="removeTap" disabled>選択を削除</button></div></div>
       <div id="tapList" class="tap-list"><div class="tiny">動画上の位置をタップすると、打鍵イベントがここに追加されます。</div></div>
-    </div>
+    </div
+    </details>>
+    <details class="advanced-drawer"><summary>精度の評価・個人学習（詳細）</summary>
     <div class="panel">
       <div class="workspace-head"><h2>較正 / 個人適応</h2><button id="calibrateBtn" disabled>温度係数を最適化</button></div>
       <div class="metric-grid">
@@ -122,7 +200,8 @@ input[type=checkbox]{accent-color:#38bdf8}
       <div class="row between"><span class="tiny">学習状況</span><b id="trainStatus" class="tiny">未学習</b></div>
       <button id="trainBtn" style="width:100%;margin-top:8px" disabled>修正ラベルで40エポック学習</button>
       <canvas id="lossChart" class="chart" width="620" height="240" style="height:120px;margin-top:9px"></canvas>
-    </div>
+    </div
+    </details>>
   </section>
   <section>
     <div class="panel results-panel">
@@ -138,12 +217,7 @@ input[type=checkbox]{accent-color:#38bdf8}
       <button id="downloadResults" style="width:100%" disabled>解析結果をJSON保存</button>
       <div class="tiny" style="margin-top:8px">schemaVersion 1.0.0 · 動画・フレーム画像はJSONに含めません。</div>
     </div>
-    <div class="panel">
-      <h2>解析の注意事項</h2>
-      <div class="instructions">このアプリは自分自身のタイピング分析・キーボードUX研究用途を想定しています。他人の認証情報を取得したり、無断撮影した映像を解析する用途には使用しないでください。</div>
-      <div class="instructions">斜め映像の補正は4隅から作る射影変換、個人補正はラベル数に応じた平行移動 / Ridge正則化アフィン変換で実行します。深度・指追跡・OCR等の推論結果がない場合、候補確率は座標由来の暫定値です。</div>
-    </div>
-
+    <details class="advanced-drawer"><summary>高度な解析機能（通常は使わなくてOK）</summary>
     <div class="panel" id="autoPanel">
       <div class="workspace-head"><h2>7層ローカルAI解析</h2><span class="pill">同一オリジン / API送信なし</span></div>
       <div class="metric-grid">
@@ -205,7 +279,8 @@ input[type=checkbox]{accent-color:#38bdf8}
       <div class="field"><label for="customYolo">カスタムYOLOv8 ONNX（任意）</label><input id="customYolo" type="file" accept=".onnx"></div>
       <div id="autoProgress" class="instructions">モデル初期化前です。動画を読み込み、「モデル初期化」を押してください。</div>
       <div class="tiny" style="margin-top:8px">iPad SafariではWASM実行を基本とし、YOLO / Depthは必要なときだけ読み込みます。標準COCOのYOLOは画面・キー専用モデルではないため、端末候補を出した後に4隅を必ず確認してください。</div>
-    </div>
+    </div
+    </details>>
   </section>
 </main>
 <footer>Typing Vision Lab · 完全ローカル処理 · 外部API / クラウド推論なし · 初期実装</footer>
