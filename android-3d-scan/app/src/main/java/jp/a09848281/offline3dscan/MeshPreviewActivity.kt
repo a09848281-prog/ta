@@ -28,7 +28,7 @@ import kotlin.math.sqrt
 /** Interactive viewer for the reconstructed, photo-coloured triangle surface. */
 class MeshPreviewActivity : Activity() {
     private var surfaceView: GLSurfaceView? = null
-    private var loading = true
+    private var meshRenderer: SurfaceRenderer? = null
     private var lastX = 0f
     private var lastY = 0f
     private var lastPinch = 0f
@@ -77,10 +77,12 @@ class MeshPreviewActivity : Activity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     message.text = "赤い斜線: 撮影情報が不足している面　|　ドラッグ: 回転　|　ピンチ: 拡大縮小"
+                    val newRenderer = SurfaceRenderer(model)
+                    meshRenderer = newRenderer
                     val view = GLSurfaceView(this).apply {
                         setEGLContextClientVersion(2)
                         preserveEGLContextOnPause = true
-                        setRenderer(SurfaceRenderer(model))
+                        setRenderer(newRenderer)
                         renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                         setOnTouchListener { _, event -> handleTouch(event); true }
                     }
@@ -88,7 +90,6 @@ class MeshPreviewActivity : Activity() {
                     root.addView(view, 1, LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
                     ))
-                    loading = false
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -159,7 +160,6 @@ class MeshPreviewActivity : Activity() {
                     val current = pointerDistance(event)
                     if (lastPinch > 0f && current > 0f) {
                         val scale = lastPinch / current
-                        (renderer as GLSurfaceView).queueEvent { /* camera is updated through the renderer callback below */ }
                         currentRenderer()?.zoomBy(scale)
                     }
                     lastPinch = current
@@ -176,7 +176,7 @@ class MeshPreviewActivity : Activity() {
         }
     }
 
-    private fun currentRenderer(): SurfaceRenderer? = surfaceView?.let { (it as? RendererHolder)?.surfaceRenderer }
+    private fun currentRenderer(): SurfaceRenderer? = meshRenderer
 
     private fun pointerDistance(event: MotionEvent): Float {
         if (event.pointerCount < 2) return 0f
@@ -205,10 +205,6 @@ class MeshPreviewActivity : Activity() {
         val centerZ: Float,
         val radius: Float
     )
-
-    private interface RendererHolder {
-        val surfaceRenderer: SurfaceRenderer
-    }
 
     private class SurfaceRenderer(private val mesh: PreviewMesh) : GLSurfaceView.Renderer {
         @Volatile private var yaw = -32f
