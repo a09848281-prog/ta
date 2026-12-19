@@ -127,17 +127,10 @@ main.app-main .panel{width:100%}
   <div id="simpleProgress" class="simple-progress">まず動画ファイルを選んでください。</div>
   <p class="simple-note">動画はこの端末内で処理され、外部へアップロードされません。</p>
 </div>
+<details class="advanced-drawer" id="advancedSettings"><summary>詳細設定・保存（必要なときだけ）</summary>
   <aside class="panel">
     <h2>解析設定</h2>
     <div class="field"><label for="language">入力言語</label><select id="language"><option value="ja">日本語</option><option value="en">English</option></select></div>
-    <div class="field"><label for="device">デバイス / 配列</label><select id="device">
-      <option value="phone-flick">スマホ：日本語フリック（12キー）</option>
-      <option value="phone-ja-qwerty">スマホ：ローマ字QWERTY</option>
-      <option value="phone-en-qwerty">スマホ：英語QWERTY</option>
-      <option value="ipad-qwerty-landscape">iPad：フルQWERTY（横向き）</option>
-      <option value="ipad-qwerty-portrait">iPad：フルQWERTY（縦向き）</option>
-      <option value="ipad-split">iPad：分割 / フローティング</option>
-    </select></div>
     <div class="field"><label for="fpsInput">動画FPS（フレーム送り用の設定値）</label><input id="fpsInput" type="number" min="1" max="240" value="60"></div>
     <div class="row"><span id="fpsBadge" class="pill">60 FPS 設定</span><span id="fingerBadge" class="pill">親指モード</span></div>
     <div class="divider"></div>
@@ -162,10 +155,10 @@ main.app-main .panel{width:100%}
     <div class="field"><label for="importProfile">プロファイル読込</label><input id="importProfile" type="file" accept=".json,application/json"></div>
     <button id="clearProfile" style="width:100%">ローカル保存データを削除</button>
   </aside>
+</details>
   <section>
     <div class="panel workspace">
       <div class="workspace-head"><h2>映像ワークスペース</h2><span id="videoStatus" class="pill">動画未読込</span></div>
-      <div class="dropzone" style="display:none"><input id="videoFile" type="file" accept="video/*"></div>
       <div class="stage-wrap"><div class="stage" id="stage">
         <video id="video" playsinline preload="metadata"></video>
         <canvas id="overlay"></canvas>
