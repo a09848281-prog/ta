@@ -8,7 +8,7 @@ const state = {
   analyser: null, audioData: null, audioSpectrum: null, previousSpectrum: null, audioBase: 0.006, audioFluxBase: 0.004, audioPeak: 0, audioOnsets: [], lastAudioOnsetTime: -1, visualCanvas: null, visualContext: null, ocrChangeScore: 0, lastOcrText: '',
   depth: null, depthMap: null, yolo: null, ocr: null, temporalWeights: null,
   temporalKeys: null, enabled: {hand:false,screen:false,depth:false,ocr:false,audio:false,temporal:true,language:true},
-  lastDepthTime: 0, lastDepthVideoTime: -1, lastYoloTime: 0, processing: false, running:false, scanRunning:false, videoFrameCallbackId:null, ocrBusy:false, lastOcrVideoTime:-1, modelsReady:false, framesScanned:0, analysisComplete:false, analysisError:null
+  lastDepthTime: 0, lastDepthVideoTime: -1, lastYoloTime: 0, processing: false, running:false, scanRunning:false, videoFrameCallbackId:null, cancelScan:null, ocrBusy:false, lastOcrVideoTime:-1, modelsReady:false, framesScanned:0, analysisComplete:false, analysisError:null
 };
 const statusNames = ['layer1','layer2','layer3','layer4','layer5','layer6','layer7'];
 function status(id, text, kind='idle') {
@@ -233,6 +233,7 @@ async function scanWholeVideo() {
   state.lastFrame=-1;
   state.lastTimestamp=0;
   state.lastDepthVideoTime=-1;
+  getBridge().clearTaps?.();
   getBridge().resetAutoTaps();
 
   // Choose a sensible keyboard layout from the recording orientation.
@@ -304,8 +305,10 @@ async function scanWholeVideo() {
           if(finished)return;
           finished=true;
           video.removeEventListener('ended',onEnded);
+          state.cancelScan=null;
           if(error)reject(error);else resolve();
         };
+        state.cancelScan=()=>finish();
         const onEnded=()=>finish();
         video.addEventListener('ended',onEnded,{once:true});
         const onFrame=async(now,metadata)=>{
@@ -360,6 +363,7 @@ async function scanWholeVideo() {
       try{video.cancelVideoFrameCallback(state.videoFrameCallbackId);}catch{}
     }
     state.videoFrameCallbackId=null;
+    state.cancelScan=null;
     video.pause();
     video.playbackRate=oldRate;
     state.previous.clear();
@@ -733,7 +737,7 @@ async function registerLocalCache() {
         progress('AIモデルをダウンロード中… '+(i+1)+' / '+total+'\n'+path);
         const response=await fetch(url,{credentials:'same-origin'});
         if(!response.ok)throw new Error(path+' の読み込みに失敗しました（HTTP '+response.status+'）');
-        if(cache)await cache.put(url,response.clone());
+        if(cache){try{await cache.put(url,response.clone());}catch(cacheError){console.warn('model cache write skipped:',path,cacheError);}}
       }
       progress('AIモデルを準備中… '+(i+1)+' / '+total);
     }
@@ -768,7 +772,7 @@ function bind() {
     scanWholeVideo().catch(error=>progress('解析エラー: '+error.message));
   });
   $('simpleReset').addEventListener('click',()=>{
-    stopAuto();state.scanRunning=false;
+    state.scanRunning=false;state.cancelScan?.();stopAuto();
     stopAudio();
     if(state.depth){try{state.depth.release();}catch{}state.depth=null;state.depthMap=null;}
     if(state.yolo){try{state.yolo.release();}catch{}state.yolo=null;}
