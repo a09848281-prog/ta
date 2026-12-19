@@ -66,7 +66,7 @@ The GitHub Actions workflow pins the YOLO model to commit `373a78d20b7065044849f
 
 ## 公開サイズの検証
 
-直近の成功ビルドでは `dist` の実測が85,199,693 bytes（約81.3MiB / 100MiB未満）となり、GitHub Actionsのサイズ検査を通過しました。YOLO / Depth ONNXは元ファイルのSHA-256検査後にgzip圧縮して配信し、推論開始時に同じブラウザ内で展開します。ユーザー動画や推論結果は送信しません。
+直近の成功ビルドでは `dist` の実測が85,202,761 bytes（約81.3MiB / 100MiB未満）となり、GitHub Actionsのサイズ検査を通過しました。YOLO / Depth ONNXは元ファイルのSHA-256検査後にgzip圧縮して配信し、推論開始時に同じブラウザ内で展開します。ユーザー動画や推論結果は送信しません。
 
 
 ## GitHub Pages 初回有効化（管理者操作が必要）
