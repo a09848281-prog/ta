@@ -26,7 +26,7 @@ async function copySelected(source, destination, predicate) {
 await copySelected(
   path.join(root, 'node_modules/@mediapipe/tasks-vision/wasm'),
   path.join(root, 'public/vendor/mediapipe/wasm'),
-  name => name.endsWith('.wasm') || name.endsWith('.mjs')
+  name => name.endsWith('.wasm') || name.endsWith('.mjs') || name.endsWith('.js')
 );
 
 // ONNX Runtime WASM-only entry is bundled by Vite and emits only its
