@@ -221,9 +221,16 @@ async function seekToVideoTime(target) {
 async function scanWholeVideo() {
   if(!video.src||!Number.isFinite(video.duration))throw new Error('動画を先にアップロードしてください。');
   if(!state.modelsReady)throw new Error('AIモデルの準備がまだ終わっていません。');
-  await initHand();
   stopAuto();
   state.scanRunning=true;
+  const oldRate=video.playbackRate||1;
+  video.currentTime=0;
+  video.playbackRate=.25;
+  // Start playback synchronously from the user gesture so iPad Safari authorizes it.
+  const playbackPromise=video.play();
+  const audioPromise=startAudio().catch(error=>{status('layer5','音声解析なし','warn');console.warn(error);});
+  await playbackPromise;
+  await initHand();
   state.analysisComplete=false;
   state.analysisError=null;
   state.framesScanned=0;
@@ -261,17 +268,12 @@ async function scanWholeVideo() {
   if(state.enabled.depth){
     try{await loadDepthModel();}catch(error){status('layer3','深度モデル利用不可','warn');console.warn(error);}
   }
-  if(state.enabled.audio){
-    try{await startAudio();}catch(error){status('layer5','音声なし / 利用不可','warn');}
-  }
+  await audioPromise;
   state.previous.clear();
   state.pendingFlicks.clear();
   state.lastTapByFinger.clear();
-  video.pause();
-  video.currentTime=0;
-  const oldRate=video.playbackRate||1;
-  video.playbackRate=.25;
   const duration=video.duration;
+  await seekToVideoTime(0);
   state.lastDepthVideoTime=-1;
   state.lastOcrVideoTime=-1;
   progress('解析中です。映像をゆっくり全フレーム走査しています。');
@@ -337,7 +339,8 @@ async function scanWholeVideo() {
         video.play().catch(finish);
       });
     }else{
-      // Compatibility fallback: seek each target timestamp rather than relying on playback sampling.
+      // Compatibility fallback: frame stepping is slower but does not require continuous playback.
+      video.pause();
       const fps=30,total=Math.max(1,Math.ceil(duration*fps));
       for(let i=0;i<total&&state.scanRunning;i++){
         const t=Math.min(duration,i/fps);
@@ -366,6 +369,7 @@ async function scanWholeVideo() {
     state.cancelScan=null;
     video.pause();
     video.playbackRate=oldRate;
+    stopAudio();
     state.previous.clear();
     state.pendingFlicks.clear();
     state.lastFrame=-1;
