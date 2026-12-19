@@ -76,9 +76,9 @@ input[type=checkbox]{accent-color:#38bdf8}
     <div class="field"><label for="offsetY">上下位置</label><input id="offsetY" type="range" min="-15" max="15" value="0"></div>
     <div class="divider"></div>
     <h2>モデル / 実行状態</h2>
-    <div class="row between"><span class="tiny">推論基盤</span><b class="tiny" id="backendLabel">JavaScript / CPU</b></div>
-    <div class="row between" style="margin-top:7px"><span class="tiny">同梱モデル容量</span><b class="tiny">0 MB</b></div>
-    <div class="bar" style="margin-top:6px"><i style="width:0%"></i></div>
+    <div class="row between"><span class="tiny">推論基盤</span><b class="tiny" id="backendLabel">WASM / CPU + JS</b></div>
+    <div class="row between" style="margin-top:7px"><span class="tiny">公開データ合計</span><b class="tiny">約96MiB / 100MiB</b></div>
+    <div class="bar" style="margin-top:6px"><i style="width:96%"></i></div>
     <div class="instructions"><b>初期版の解析方式</b><br>映像上の打鍵位置をユーザーが指定して記録し、座標モデルと修正ラベルから候補・個人補正を計算します。MediaPipe / 深度推定 / OCR / ONNXの学習済み重みはまだ同梱していません。</div>
     <div class="divider"></div>
     <h2>プロファイル</h2>
