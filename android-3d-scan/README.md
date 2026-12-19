@@ -2,7 +2,7 @@
 
 **Target:** Samsung Galaxy A22 / Android 13  
 **Application ID:** `jp.a09848281.offline3dscan`  
-**Source version:** `0.1.0` (first device-validation prototype)
+**Source version:** `0.2.0` (red-hatched directional coverage prototype)
 
 This is an isolated Android Studio project. It does not replace the existing Typing Vision Lab files in the parent repository.
 
@@ -13,6 +13,8 @@ This is an isolated Android Studio project. It does not replace the existing Typ
 - Live ARCore tracking state.
 - Low / Standard / High / Maximum point-cloud density limits.
 - Automatic collection and voxel de-duplication of ARCore tracking points.
+- Stable scan-anchor coordinate frame for point-cloud aggregation across frames.
+- Relative camera poses stored in the same scan-anchor coordinate system.
 - Low-rate automatic capture of camera source images with camera poses.
 - Temporary scan data in private internal storage.
 - Manual save after stopping the scan.
