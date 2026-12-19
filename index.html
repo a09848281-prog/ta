@@ -204,7 +204,7 @@ function keyRows(){
  output.push({c:' ',x:.5,y:.94,wide:true});
  return output;
 }
-function updateKeys(){currentKeys=keyRows();$('fingerBadge').textContent=$('device').value.startsWith('ipad')?'全10本指モード':'親指モード';drawOverlay();refreshAll();}
+function updateKeys(){const next=keyRows();if(currentKeys.length&&currentKeys.length!==next.length){headWeights=null;temperatures.head=1;ensembleWeights={coord:.7,head:.3};}currentKeys=next;$('fingerBadge').textContent=$('device').value.startsWith('ipad')?'全10本指モード':'親指モード';drawOverlay();refreshAll();}
 function solve(A,b){
  const n=b.length, m=A.map((r,i)=>r.slice().concat([b[i]]));
  for(let i=0;i<n;i++){let p=i;for(let j=i+1;j<n;j++)if(Math.abs(m[j][i])>Math.abs(m[p][i]))p=j;
@@ -427,6 +427,7 @@ window.TypingVisionBridge = {
   getTaps:()=>taps.map(t=>({...t,rawCoord:{...t.rawCoord},correctedCoord:{...t.correctedCoord},features:{...(t.features||{})}})),
   getCurrentKeys:()=>currentKeys.map(k=>({...k})),
   setCorners:(points)=>{corners=points.map(p=>({x:p.x,y:p.y}));updateHomography();drawOverlay();},
+  isInsideKeyboard:(x,y)=>{const p=normFromSource(x,y);return p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1;},
   setTapFeatures:(index,features)=>{if(!taps[index])return;taps[index].features={...(taps[index].features||{}),...features};refreshAll();},
   setTemporalProb:(index,prob)=>{if(!taps[index]||!Array.isArray(prob))return;taps[index].temporalProb=prob.slice();refreshAll();},
   setTemporalBatch:(list)=>{if(!Array.isArray(list))return;list.forEach((p,i)=>{if(taps[i]&&Array.isArray(p))taps[i].temporalProb=p.slice();});refreshAll();},
