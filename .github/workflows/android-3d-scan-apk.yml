@@ -7,6 +7,10 @@ on:
       - 'android-3d-scan/**'
   workflow_dispatch:
 
+concurrency:
+  group: offline-3d-scan-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
