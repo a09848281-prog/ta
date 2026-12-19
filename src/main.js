@@ -256,14 +256,16 @@ async function scanWholeVideo() {
   if(portrait){
     try{await detectDeviceBox();}catch(error){console.warn('端末外形の自動検出をスキップ:',error.message);}
   }
-  if(!getBridge().hasCorners()){
-    try{detectQuadrilateral();}catch(error){getBridge().setCorners(defaultQuad);}
+  let detectedRegion=getBridge().hasCorners();
+  if(!detectedRegion){
+    try{detectQuadrilateral();detectedRegion=getBridge().hasCorners();}
+    catch(error){getBridge().setCorners(defaultQuad);detectedRegion=false;}
   }
+  if(!detectedRegion)getBridge().setCorners(defaultQuad);
   const autoQuad=getBridge().getCorners?.()||defaultQuad;
   const screenW=Math.hypot((autoQuad[1].x-autoQuad[0].x)*video.videoWidth,(autoQuad[1].y-autoQuad[0].y)*video.videoHeight);
   const screenH=Math.hypot((autoQuad[3].x-autoQuad[0].x)*video.videoWidth,(autoQuad[3].y-autoQuad[0].y)*video.videoHeight);
   const screenAspect=screenW/Math.max(1,screenH);
-  const detectedRegion=getBridge().hasCorners();
   const autoDevice=detectedRegion
     ? (screenAspect<.72?'phone-flick':screenAspect>1.22?'ipad-qwerty-landscape':'ipad-qwerty-portrait')
     : (portrait?'phone-flick':'ipad-qwerty-landscape');
