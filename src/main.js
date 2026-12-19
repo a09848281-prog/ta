@@ -681,6 +681,17 @@ function bind() {
     getOrt().InferenceSession.create(url,{executionProviders:['wasm']}).then(s=>{state.yolo=s;state.enabled.screen=true;$('toggleYolo').checked=true;status('layer1','カスタムONNXモデル読込済み','ok');progress('カスタムモデルを読み込みました。モデル出力はYOLOv8形式を想定します。');}).catch(err=>progress('ONNX: '+err.message));
   });
   video.addEventListener('pause',()=>{ if(state.timer){clearInterval(state.timer);state.timer=null;} state.videoFrameCallbackId=null; });
+  window.addEventListener('tv:video-changed',()=>{
+    stopAuto();
+    state.previous.clear();
+    state.lastTapByFinger.clear();
+    state.lastTapTime=-1;
+    state.lastTip=null;
+    state.lastFrame=-1;
+    state.lastTimestamp=0;
+    state.lastDepthVideoTime=-1;
+    getBridge().resetAutoTaps();
+  });
   video.addEventListener('play',()=>{ if(state.running) schedulePlaybackFrames(); });
   video.addEventListener('ended',stopAuto);
   window.addEventListener('tv:audio-peak',e=>{
