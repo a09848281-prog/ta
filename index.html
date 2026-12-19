@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101827">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:">
 <title>Typing Vision Lab</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1220;--panel:#121d2d;--panel2:#172438;--line:#26364c;--text:#edf4ff;--muted:#94a8c2;--accent:#7dd3fc;--accent2:#a7f3d0;--warn:#fbbf24;--danger:#fb7185}
@@ -141,6 +142,40 @@ input[type=checkbox]{accent-color:#38bdf8}
       <h2>解析の注意事項</h2>
       <div class="instructions">このアプリは自分自身のタイピング分析・キーボードUX研究用途を想定しています。他人の認証情報を取得したり、無断撮影した映像を解析する用途には使用しないでください。</div>
       <div class="instructions">斜め映像の補正は4隅から作る射影変換、個人補正はラベル数に応じた平行移動 / Ridge正則化アフィン変換で実行します。深度・指追跡・OCR等の推論結果がない場合、候補確率は座標由来の暫定値です。</div>
+    </div>
+
+    <div class="panel" id="autoPanel">
+      <div class="workspace-head"><h2>7層ローカルAI解析</h2><span class="pill">同一オリジン / API送信なし</span></div>
+      <div class="metric-grid">
+        <div class="metric"><b id="handCount">0</b><span>検出した手</span></div>
+        <div class="metric"><b id="autoTapCount">0</b><span>自動検出打鍵</span></div>
+      </div>
+      <div class="row" style="margin:10px 0"><button id="initAi" class="primary">モデル初期化</button><button id="startAi">自動解析開始</button><button id="stopAi">停止</button></div>
+      <div class="divider"></div>
+      <div class="row between"><span class="tiny">① 端末・キーボード領域</span><span id="layer1" class="pill">未初期化</span></div>
+      <button id="autoQuad" style="width:100%;margin-top:6px">映像の輪郭から4隅候補を検出</button>
+      <button id="loadYolo" style="width:100%;margin-top:6px">YOLOで端末候補を検出</button>
+      <div class="row between" style="margin-top:12px"><span class="tiny">② MediaPipe Full 指先追跡</span><span id="layer2" class="pill">未初期化</span></div>
+      <div class="row between" style="margin-top:8px"><span class="tiny">③ Depth Anything V2</span><span id="layer3" class="pill">未初期化</span></div>
+      <button id="loadDepth" style="width:100%;margin-top:6px">深度モデルを読み込んで推論</button>
+      <div class="field"><label for="customDepth">カスタムDepth ONNX（任意）</label><input id="customDepth" type="file" accept=".onnx"></div>
+      <div class="row between"><span class="tiny">④ 画面UI OCR</span><span id="layer4" class="pill">未初期化</span></div>
+      <button id="runOcr" style="width:100%;margin-top:6px">現在フレームをOCR（日本語 / 英語）</button>
+      <div id="ocrOutput" class="instructions">OCR結果はここに表示されます。</div>
+      <div class="row between" style="margin-top:12px"><span class="tiny">⑤ 音響タップ検出</span><span id="layer5" class="pill">未初期化</span></div>
+      <div class="row"><button id="startAudio">音声解析開始</button><button id="stopAudio">音声停止</button></div>
+      <div class="row between" style="margin-top:12px"><span class="tiny">⑥ 時系列統合・個人学習</span><span id="layer6" class="pill">未初期化</span></div>
+      <button id="trainTemporal" style="width:100%;margin-top:6px">正解ラベルから時系列補正を学習</button>
+      <div id="temporalStatus" class="tiny" style="margin-top:6px">未学習</div>
+      <div id="temporalOutput" class="tiny">3件以上の修正ラベルが必要です。</div>
+      <canvas id="temporalChart" class="chart" width="620" height="240" style="height:125px;margin-top:8px"></canvas>
+      <div class="row between" style="margin-top:12px"><span class="tiny">⑦ 言語文脈 / N-gram</span><span id="layer7" class="pill">未初期化</span></div>
+      <button id="ngramRun" style="width:100%;margin-top:6px">文脈候補を再計算</button>
+      <div id="ngramOutput" class="instructions">ローカル辞書の候補を表示します。</div>
+      <div class="divider"></div>
+      <div class="field"><label for="customYolo">カスタムYOLOv8 ONNX（任意）</label><input id="customYolo" type="file" accept=".onnx"></div>
+      <div id="autoProgress" class="instructions">モデル初期化前です。動画を読み込み、「モデル初期化」を押してください。</div>
+      <div class="tiny" style="margin-top:8px">iPad SafariではWASM実行を基本とし、YOLO / Depthは必要なときだけ読み込みます。標準COCOのYOLOは画面・キー専用モデルではないため、端末候補を出した後に4隅を必ず確認してください。</div>
     </div>
   </section>
 </main>
@@ -438,5 +473,6 @@ window.addEventListener('resize',()=>{if(video.videoWidth)setStageSize();else dr
 updateHomography();updateKeys();updateFPS();drawReliability();drawLoss();openDb().then(()=>{$('privacyStatus').textContent='端末内処理モード · 外部送信なし';});
 })();
 </script>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>
