@@ -493,35 +493,61 @@ class MainActivity : Activity() {
         if ((requestCode != REQUEST_CREATE_PLY && requestCode != REQUEST_CREATE_MESH_PLY &&
                 requestCode != REQUEST_CREATE_TEXTURED_OBJ) || resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
-        try {
-            val output = contentResolver.openOutputStream(uri)
-                ?: throw IOException("保存先を開けませんでした")
-            output.use {
-                when (requestCode) {
-                    REQUEST_CREATE_TEXTURED_OBJ -> {
-                        val projectDir = builtPreviewFile?.parentFile
-                            ?: currentStore?.rootDir?.takeIf { java.io.File(it, "mesh_preview.bin").isFile }
-                            ?: throw IOException("再構築プロジェクトが見つかりません")
-                        TexturedObjExporter.writeZip(projectDir, it)
+
+        // Resolve the source before leaving the UI thread; actual image scaling / OBJ writing may take a while.
+        val meshFile = if (requestCode == REQUEST_CREATE_MESH_PLY) {
+            builtPlyFile?.takeIf { it.isFile }
+                ?: currentStore?.let { store -> java.io.File(store.rootDir, "surface_mesh.ply").takeIf { it.isFile } }
+        } else null
+        val projectDir = if (requestCode == REQUEST_CREATE_TEXTURED_OBJ) {
+            builtPreviewFile?.parentFile
+                ?: currentStore?.rootDir?.takeIf { java.io.File(it, "mesh_preview.bin").isFile }
+        } else null
+        val pointSnapshot = if (requestCode == REQUEST_CREATE_PLY) renderer.snapshotPoints() else emptyList()
+
+        if (requestCode == REQUEST_CREATE_MESH_PLY && meshFile == null) {
+            showError("再構築メッシュが見つかりません")
+            return
+        }
+        if (requestCode == REQUEST_CREATE_TEXTURED_OBJ &&
+            (projectDir == null || !java.io.File(projectDir, "mesh_preview.bin").isFile)) {
+            showError("写真テクスチャ付きプレビューが見つかりません")
+            return
+        }
+
+        isSaving = true
+        updateControls()
+        statusText.text = "ファイルを書き出しています…"
+        Thread({
+            try {
+                val output = contentResolver.openOutputStream(uri)
+                    ?: throw IOException("保存先を開けませんでした")
+                output.use { stream ->
+                    when (requestCode) {
+                        REQUEST_CREATE_TEXTURED_OBJ -> TexturedObjExporter.writeZip(projectDir!!, stream)
+                        REQUEST_CREATE_MESH_PLY -> meshFile!!.inputStream().use { input -> input.copyTo(stream) }
+                        else -> PLYWriter.write(pointSnapshot, stream)
                     }
-                    REQUEST_CREATE_MESH_PLY -> {
-                        val mesh = builtPlyFile?.takeIf { file -> file.isFile }
-                            ?: currentStore?.let { store -> java.io.File(store.rootDir, "surface_mesh.ply").takeIf { file -> file.isFile } }
-                            ?: throw IOException("再構築メッシュが見つかりません")
-                        mesh.inputStream().use { input -> input.copyTo(it) }
+                }
+                runOnUiThread {
+                    isSaving = false
+                    updateControls()
+                    val message = when (requestCode) {
+                        REQUEST_CREATE_TEXTURED_OBJ -> "写真テクスチャ付きOBJ ZIPを書き出しました"
+                        REQUEST_CREATE_MESH_PLY -> "表面メッシュPLYを書き出しました"
+                        else -> "点群PLYを書き出しました"
                     }
-                    else -> PLYWriter.write(renderer.snapshotPoints(), it)
+                    statusText.text = message
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isSaving = false
+                    updateControls()
+                    showError("ファイル書き出しに失敗しました: ${e.localizedMessage ?: e.javaClass.simpleName}")
                 }
             }
-            val message = when (requestCode) {
-                REQUEST_CREATE_TEXTURED_OBJ -> "写真テクスチャ付きOBJ ZIPを書き出しました"
-                REQUEST_CREATE_MESH_PLY -> "表面メッシュPLYを書き出しました"
-                else -> "点群PLYを書き出しました"
-            }
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            showError("PLY書き出しに失敗しました: ${e.localizedMessage ?: e.javaClass.simpleName}")
-        }
+        }, "offline-scan-export").start()
     }
 
     override fun onRequestPermissionsResult(
@@ -582,9 +608,9 @@ class MainActivity : Activity() {
             (currentStore?.frameCount ?: 0) >= 3
         viewModelButton.isEnabled = builtPreviewFile?.isFile == true ||
             currentStore?.let { java.io.File(it.rootDir, "mesh_preview.bin").isFile } == true
-        exportMeshButton.isEnabled = builtPlyFile?.isFile == true ||
+        exportMeshButton.isEnabled = !isSaving && builtPlyFile?.isFile == true ||
             currentStore?.let { java.io.File(it.rootDir, "surface_mesh.ply").isFile } == true
-        exportTexturedObjButton.isEnabled = builtPreviewFile?.isFile == true ||
+        exportTexturedObjButton.isEnabled = !isSaving && builtPreviewFile?.isFile == true ||
             currentStore?.let { java.io.File(it.rootDir, "mesh_preview.bin").isFile } == true
     }
 
