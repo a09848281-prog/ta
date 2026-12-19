@@ -69,12 +69,15 @@ class ScanDataStore(context: Context) {
             frameImage.close()
             return
         }
-        val number = nextFrameNumber.incrementAndGet()
-        if (number > MAX_SOURCE_FRAMES) {
+        // Reserve a queue slot before consuming a source-frame number. Rejected frames must not
+        // exhaust the 120-photo budget when slow storage temporarily fills the writer queue.
+        if (pendingCount.incrementAndGet() > MAX_PENDING_WRITES) {
+            pendingCount.decrementAndGet()
             frameImage.close()
             return
         }
-        if (pendingCount.incrementAndGet() > MAX_PENDING_WRITES) {
+        val number = nextFrameNumber.incrementAndGet()
+        if (number > MAX_SOURCE_FRAMES) {
             pendingCount.decrementAndGet()
             frameImage.close()
             return
