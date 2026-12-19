@@ -545,7 +545,7 @@ function trainTemporal() {
   const bridge=getBridge(),taps=bridge.getTaps(),keys=bridge.getCurrentKeys();
   const samples=taps.filter(t=>t.groundTruth&&keys.some(k=>k.c===t.groundTruth));
   if(samples.length<3)throw new Error('時系列補正には正解ラベルが3件以上必要です。');
-  const C=keys.length,D=14,previous=bridge.getTemporalState?.(),weights=(previous?.weights&&previous.weights[0]?.length===D&&JSON.stringify(previous.keys)===JSON.stringify(keys.map(k=>k.c)))?previous.weights.map(row=>row.slice()):Array.from({length:C},()=>Array(D).fill(0));
+  const C=keys.length,D=13,previous=bridge.getTemporalState?.(),weights=(previous?.weights&&previous.weights[0]?.length===D&&JSON.stringify(previous.keys)===JSON.stringify(keys.map(k=>k.c)))?previous.weights.map(row=>row.slice()):Array.from({length:C},()=>Array(D).fill(0));
   let history=[];
   for(let epoch=0;epoch<40;epoch++){
     let loss=0,correct=0;
