@@ -156,6 +156,7 @@ async function processFrame(mediaTime=null) {
 function schedulePlaybackFrames() {
   if(!state.running || video.paused) return;
   if(typeof video.requestVideoFrameCallback==='function') {
+    if(state.videoFrameCallbackId!==null)return;
     state.videoFrameCallbackId=video.requestVideoFrameCallback(onVideoFrame);
   } else if(!state.timer) {
     const fps=Math.min(24,(navigator.hardwareConcurrency||4)<=4?12:20);
