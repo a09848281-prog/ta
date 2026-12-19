@@ -1,0 +1,402 @@
+import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+import { createWorker } from 'tesseract.js';
+import * as ort from 'onnxruntime-web';
+
+const BASE = import.meta.env.BASE_URL || '/ta/';
+const $ = (id) => document.getElementById(id);
+const video = $('video');
+const state = {
+  hand: null, timer: null, lastFrame: -1, lastTimestamp: 0, previous: new Map(),
+  lastTapTime: -1, lastTip: null, audioContext: null, audioSource: null,
+  analyser: null, audioData: null, audioBase: 0.006, audioPeak: 0,
+  depth: null, depthMap: null, yolo: null, ocr: null, temporalWeights: null,
+  temporalKeys: null, enabled: {hand:true,screen:true,depth:true,ocr:true,audio:true,temporal:true,language:true},
+  lastDepthTime: 0, lastYoloTime: 0, processing: false
+};
+const statusNames = ['layer1','layer2','layer3','layer4','layer5','layer6','layer7'];
+function status(id, text, kind='idle') {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'pill ' + (kind === 'ok' ? 'good' : kind === 'warn' ? 'warn' : '');
+}
+function progress(text) { $('autoProgress').textContent = text; }
+function getBridge() {
+  if (!window.TypingVisionBridge) throw new Error('アプリ本体の初期化が終わっていません。ページを再読み込みしてください。');
+  return window.TypingVisionBridge;
+}
+function localPath(path) { return BASE + path.replace(/^\//,''); }
+function chooseDelegate() { return 'CPU'; } // iPad SafariはWebGPU非対応の場合があるため安全側に倒す
+
+async function initHand() {
+  if (state.hand) return state.hand;
+  progress('MediaPipe WASMと手ランドマークモデルを読み込み中…');
+  const vision = await FilesetResolver.forVisionTasks(localPath('vendor/mediapipe/wasm'));
+  const options = {
+    baseOptions: { modelAssetPath: localPath('models/hand_landmarker.task'), delegate: chooseDelegate() },
+    runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.48,
+    minHandPresenceConfidence: 0.42, minTrackingConfidence: 0.45
+  };
+  try {
+    state.hand = await HandLandmarker.createFromOptions(vision, options);
+  } catch (cpuError) {
+    options.baseOptions.delegate = 'GPU';
+    try { state.hand = await HandLandmarker.createFromOptions(vision, options); }
+    catch (gpuError) { throw new Error('手モデルを初期化できません: ' + cpuError.message); }
+  }
+  status('layer2','MediaPipe Full · 2手追跡準備済み','ok');
+  return state.hand;
+}
+function fingertipIds() {
+  const device = $('device').value || '';
+  return device.startsWith('ipad') ? [4,8,12,16,20] : [4];
+}
+function emitTap(tip, features, id) {
+  const t = video.currentTime || 0;
+  if (t - state.lastTapTime < 0.22) return;
+  state.lastTapTime = t;
+  state.lastTip = {x:tip.x,y:tip.y,z:tip.z};
+  window.dispatchEvent(new CustomEvent('tv:detected-tap', {
+    detail: {x:tip.x,y:tip.y,time:t,source:'MediaPipe',features:{...features,fingerId:id}}
+  }));
+  $('autoTapCount').textContent = String(Number($('autoTapCount').textContent || 0) + 1);
+}
+function sampleHands(result, timestampMs) {
+  const ids = fingertipIds();
+  const active = new Set();
+  const hands = result.landmarks || [];
+  hands.forEach((landmarks, handIndex) => {
+    ids.forEach((tipIndex) => {
+      const tip = landmarks[tipIndex];
+      if (!tip) return;
+      const key = handIndex + ':' + tipIndex;
+      active.add(key);
+      const prev = state.previous.get(key);
+      if (prev) {
+        const dt = Math.max(0.001, (timestampMs - prev.t) / 1000);
+        const dx = tip.x - prev.x, dy = tip.y - prev.y, dz = tip.z - prev.z;
+        const vx = dx / dt, vy = dy / dt, speed = Math.hypot(vx,vy);
+        const decel = prev.speed > 0.22 && speed < Math.max(0.055, prev.speed * 0.28);
+        const downwardRelease = prev.vy > 0.16 && vy < Math.max(0.035, prev.vy * 0.25);
+        const depthCue = Math.abs(dz) > 0.0035;
+        const likelyTap = (decel || downwardRelease) && prev.speed > 0.22 && tip.y > 0.22 && dt < 0.22;
+        const features = {
+          normX:tip.x, normY:tip.y, flickDx:dx, flickDy:dy,
+          speed:Math.min(1,speed/2), depthDelta:Math.min(1,Math.abs(dz)*30),
+          uiFlashScore:0, audioPeakScore:state.audioPeak,
+          fingerId:tipIndex, handId:handIndex, depthCue:depthCue ? 1 : 0
+        };
+        if (likelyTap) emitTap(tip,features,key);
+        state.previous.set(key,{x:tip.x,y:tip.y,z:tip.z,t:timestampMs,vx,vy,speed});
+      } else {
+        state.previous.set(key,{x:tip.x,y:tip.y,z:tip.z,t:timestampMs,vx:0,vy:0,speed:0});
+      }
+      state.lastTip = {x:tip.x,y:tip.y,z:tip.z};
+    });
+  });
+  for (const key of state.previous.keys()) if (!active.has(key)) state.previous.delete(key);
+  $('handCount').textContent = String(hands.length);
+}
+async function processFrame() {
+  if (!state.hand || video.readyState < 2 || state.processing || video.paused || video.ended) return;
+  if (video.currentTime === state.lastFrame) return;
+  state.processing = true;
+  try {
+    const timestamp = Math.max(performance.now(), state.lastTimestamp + 1);
+    const result = state.hand.detectForVideo(video,timestamp);
+    state.lastTimestamp = timestamp;
+    state.lastFrame = video.currentTime;
+    sampleHands(result,timestamp);
+    if (state.depth && timestamp-state.lastDepthTime > 800) {
+      state.lastDepthTime = timestamp;
+      inferDepth(video).catch(e=>{status('layer3','Depth推論失敗','warn');console.warn(e);});
+    }
+  } catch (error) {
+    progress('映像解析エラー: ' + error.message);
+  } finally {
+    state.processing = false;
+  }
+}
+async function startAuto() {
+  await initHand();
+  if (!video || !video.src) throw new Error('先に動画ファイルを読み込んでください。');
+  if (video.paused) await video.play();
+  stopAuto();
+  state.lastFrame = -1;
+  const fps = Math.min(12, (navigator.hardwareConcurrency || 4) <= 4 ? 7 : 12);
+  state.timer = setInterval(processFrame, Math.round(1000/fps));
+  progress('自動追跡中 · 最大 ' + fps + ' FPS · 動画は端末内で処理');
+}
+function stopAuto() {
+  if (state.timer) clearInterval(state.timer);
+  state.timer = null;
+  progress('自動追跡を停止しました。');
+}
+
+function detectQuadrilateral() {
+  if (!video.videoWidth) throw new Error('動画を読み込んでください。');
+  const w=200,h=Math.max(90,Math.round(200*video.videoHeight/video.videoWidth));
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(video,0,0,w,h);
+  const a=g.getImageData(0,0,w,h).data, edges=[];
+  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){
+    const idx=(y*w+x)*4;
+    const lum=(i)=>.299*a[i]+.587*a[i+1]+.114*a[i+2];
+    const gx=lum(idx+4)-lum(idx-4), gy=lum(idx+w*4)-lum(idx-w*4);
+    const mag=Math.abs(gx)+Math.abs(gy);
+    if(mag>92 && x>w*.04 && x<w*.96 && y>h*.08 && y<h*.98)edges.push({x,y});
+  }
+  if(edges.length<40)throw new Error('画面の輪郭を十分に検出できません。4隅を手動指定してください。');
+  const extrema=[
+    edges.reduce((a,p)=>p.x+p.y<a.x+a.y?p:a),
+    edges.reduce((a,p)=>p.x-p.y>a.x-a.y?p:a),
+    edges.reduce((a,p)=>p.x+p.y>a.x+a.y?p:a),
+    edges.reduce((a,p)=>p.x-p.y<a.x-a.y?p:a)
+  ];
+  const quad=extrema.map(p=>({x:p.x/w,y:p.y/h}));
+  const area=Math.abs(quad.reduce((s,p,i)=>s+p.x*quad[(i+1)%4].y-quad[(i+1)%4].x*p.y,0))/2;
+  if(area<0.08)throw new Error('画面らしい四角形を検出できませんでした。照明を調整するか手動指定してください。');
+  getBridge().setCorners(quad);
+  status('layer1','輪郭候補を検出 · 要確認','warn');
+  progress('輪郭候補を映像に重ねました。キー領域に合うよう4隅を確認してください。');
+}
+
+function getOrt() {
+  ort.env.wasm.wasmPaths = localPath('vendor/ort/');
+  ort.env.wasm.numThreads = Math.max(1,Math.min(2,(navigator.hardwareConcurrency||2)-1));
+  return ort;
+}
+function imageTensor(source,size,mean=[.485,.456,.406],std=[.229,.224,.225]) {
+  const c=document.createElement('canvas');c.width=size;c.height=size;
+  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(source,0,0,size,size);
+  const im=g.getImageData(0,0,size,size).data, data=new Float32Array(3*size*size);
+  for(let i=0;i<size*size;i++){
+    data[i]=(im[i*4]/255-mean[0])/std[0];
+    data[size*size+i]=(im[i*4+1]/255-mean[1])/std[1];
+    data[2*size*size+i]=(im[i*4+2]/255-mean[2])/std[2];
+  }
+  return new ort.Tensor('float32',data,[1,3,size,size]);
+}
+async function loadDepthModel(file=null) {
+  if(state.depth)return state.depth;
+  const url=file?URL.createObjectURL(file):localPath('models/depth-anything-v2-small-quantized.onnx');
+  progress('Depth Anything V2 Smallをロード中（メモリに注意）…');
+  const runtime=getOrt();
+  state.depth=await runtime.InferenceSession.create(url,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+  status('layer3','Depth Anything V2 Small · 読込済み','ok');
+  return state.depth;
+}
+async function inferDepth(source) {
+  if(!state.depth)return null;
+  const runtime=getOrt(),name=state.depth.inputNames[0],meta=state.depth.inputMetadata?.[name];
+  const dims=meta?.dimensions||[1,3,518,518];
+  const size=Number(dims[dims.length-1])||518;
+  const input=imageTensor(source,size);
+  const out=await state.depth.run({[name]:input});
+  const key=state.depth.outputNames[0],tensor=out[key];
+  state.depthMap={data:tensor.data,dims:tensor.dims,time:video.currentTime};
+  return state.depthMap;
+}
+function depthAt(x,y) {
+  if(!state.depthMap)return 0;
+  const dims=state.depthMap.dims, h=dims[dims.length-2],w=dims[dims.length-1];
+  if(!w||!h)return 0;
+  const xx=Math.max(0,Math.min(w-1,Math.round(x*(w-1)))),yy=Math.max(0,Math.min(h-1,Math.round(y*(h-1))));
+  return Number(state.depthMap.data[yy*w+xx])||0;
+}
+async function loadYolo() {
+  if(state.yolo)return state.yolo;
+  progress('YOLOv8n-seg ONNXを読み込み中…');
+  state.yolo=await getOrt().InferenceSession.create(localPath('models/yolov8n-seg.onnx'),{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+  status('layer1','YOLOv8n-seg · 読込済み','ok');
+  return state.yolo;
+}
+async function detectDeviceBox() {
+  if(!video.videoWidth)throw new Error('動画を先に読み込んでください。');
+  const session=await loadYolo(),name=session.inputNames[0],dims=session.inputMetadata?.[name]?.dimensions||[1,3,640,640],size=Number(dims.at(-1))||640;
+  const tensor=imageTensor(video,size,[0,0,0],[1,1,1]);
+  const out=await session.run({[name]:tensor}),pred=out[session.outputNames[0]];
+  const shape=pred.dims,channelsFirst=shape.length===3 && shape[1]<shape[2];
+  const channels=channelsFirst?shape[1]:shape[2],anchors=channelsFirst?shape[2]:shape[1];
+  const at=(c,a)=>channelsFirst?pred.data[c*anchors+a]:pred.data[a*channels+c];
+  let best=null;
+  // COCO class 67 = cell phone. Confidence is class probability in YOLOv8 raw output.
+  for(let a=0;a<anchors;a++){
+    const score=at(4+67,a);
+    if(score<0.18)continue;
+    const cx=at(0,a),cy=at(1,a),bw=at(2,a),bh=at(3,a);
+    if(!best||score>best.score)best={score,cx,cy,bw,bh};
+  }
+  if(!best)throw new Error('YOLOはCOCOのcell phoneクラスを見つけませんでした。iPadや斜め映像では手動4隅指定を使ってください。');
+  const x0=Math.max(0,(best.cx-best.bw/2)/size),y0=Math.max(0,(best.cy-best.bh/2)/size);
+  const x1=Math.min(1,(best.cx+best.bw/2)/size),y1=Math.min(1,(best.cy+best.bh/2)/size);
+  getBridge().setCorners([{x:x0,y:y0},{x:x1,y:y0},{x:x1,y:y1},{x:x0,y:y1}]);
+  status('layer1','端末候補検出 '+(best.score*100).toFixed(0)+'% · 要キー領域調整','warn');
+  progress('端末外形を検出しました。端末外形とキーボード領域は異なるため、枠の微調整をしてください。');
+}
+
+async function loadOcr() {
+  if(state.ocr)return state.ocr;
+  progress('Tesseract eng+jpnのWASMと辞書を読み込み中…');
+  state.ocr=await createWorker('eng+jpn',1,{
+    workerPath:localPath('vendor/tesseract/worker.min.js'),
+    langPath:localPath('lang'),
+    corePath:localPath('vendor/tesseract/'),
+    gzip:true,
+    logger:m=>{if(m.status)progress('OCR: '+m.status+' '+Math.round((m.progress||0)*100)+'%');}
+  });
+  status('layer4','Tesseract · eng+jpn読込済み','ok');
+  return state.ocr;
+}
+async function runOcr() {
+  if(!video.videoWidth)throw new Error('動画を先に読み込んでください。');
+  const worker=await loadOcr();
+  const c=document.createElement('canvas'),maxW=1280,scale=Math.min(1,maxW/video.videoWidth);
+  c.width=Math.round(video.videoWidth*scale);c.height=Math.round(video.videoHeight*scale);
+  c.getContext('2d').drawImage(video,0,0,c.width,c.height);
+  const result=await worker.recognize(c);
+  const text=(result.data.text||'').trim();
+  $('ocrOutput').textContent=text||'文字を検出できませんでした。';
+  status('layer4','OCR完了','ok');
+  return text;
+}
+
+async function startAudio() {
+  if(state.audioContext)return;
+  if(!video.src)throw new Error('動画を先に読み込んでください。');
+  const Ctx=window.AudioContext||window.webkitAudioContext;
+  if(!Ctx)throw new Error('Web Audio APIが利用できません。');
+  state.audioContext=new Ctx();
+  state.audioSource=state.audioContext.createMediaElementSource(video);
+  state.analyser=state.audioContext.createAnalyser();
+  state.analyser.fftSize=1024;
+  state.audioData=new Float32Array(state.analyser.fftSize);
+  state.audioSource.connect(state.analyser);
+  state.analyser.connect(state.audioContext.destination);
+  await state.audioContext.resume();
+  status('layer5','音声アタック解析中','ok');
+  const tick=()=>{
+    if(!state.analyser)return;
+    state.analyser.getFloatTimeDomainData(state.audioData);
+    let sq=0;for(const v of state.audioData)sq+=v*v;
+    const rms=Math.sqrt(sq/state.audioData.length);
+    const threshold=Math.max(.018,state.audioBase*2.8);
+    state.audioPeak=Math.min(1,rms/(threshold*2));
+    if(rms<threshold*1.4)state.audioBase=state.audioBase*.985+rms*.015;
+    if(rms>threshold && state.lastTip && video.currentTime-state.lastTapTime>.25) {
+      const f={normX:state.lastTip.x,normY:state.lastTip.y,flickDx:0,flickDy:0,depthDelta:0,uiFlashScore:0,audioPeakScore:state.audioPeak,fingerId:-1};
+      window.dispatchEvent(new CustomEvent('tv:audio-peak',{detail:{time:video.currentTime,score:state.audioPeak,features:f}}));
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+function stopAudio() {
+  if(state.audioContext){state.audioContext.close().catch(()=>{});}
+  state.audioContext=null;state.audioSource=null;state.analyser=null;state.audioData=null;
+  status('layer5','音声解析停止','idle');
+}
+
+function languageSuggestions() {
+  const taps=getBridge().getTaps();
+  const input=taps.map(t=>t.groundTruth||t.candidates?.[0]?.char||'').join('').toLowerCase();
+  if(!input){$('ngramOutput').textContent='入力候補がありません。';return;}
+  const words=['the','that','this','there','their','hello','help','world','phone','keyboard','typing','test','time','good','great','thanks','thank','you','your','what','when','where','which','with','from','have','will','would','could','please','apple','ipad','iphone','camera','video','computer','screen','key','quick','brown','fox','jump','over','about','after','again','because','before','between','make','work','want','need','like','see','look','how','are','is','was','to','of','in','on','and','for','not','can','do','my','we','it','as','at','be'];
+  const scored=words.map(word=>{
+    const prefix=word.startsWith(input),contains=word.includes(input);
+    const distance=levenshtein(input.slice(-Math.min(8,input.length)),word.slice(0,Math.min(8,input.length)));
+    return{word,score:(prefix?4:contains?2:0)-distance*.35};
+  }).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>x.word);
+  $('ngramOutput').textContent='候補：'+scored.join(' · ')+'（内蔵ミニ辞書の簡易ランキング）';
+}
+function levenshtein(a,b) {
+  const row=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=1;i<=a.length;i++){let prev=row[0];row[0]=i;for(let j=1;j<=b.length;j++){const old=row[j];row[j]=Math.min(row[j]+1,row[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=old;}}
+  return row[b.length];
+}
+
+function vectorFor(tap) {
+  const p=tap.correctedCoord||tap.rawCoord||{x:.5,y:.5};
+  const f=tap.features||{};
+  return [p.x,p.y,Number(f.flickDx)||0,Number(f.flickDy)||0,Number(f.depthDelta)||0,Number(f.uiFlashScore)||0,Number(f.audioPeakScore)||0,1];
+}
+function softmax(v) {
+  const mx=Math.max(...v),e=v.map(x=>Math.exp(x-mx)),s=e.reduce((a,b)=>a+b,0)||1;
+  return e.map(x=>x/s);
+}
+function trainTemporal() {
+  const bridge=getBridge(),taps=bridge.getTaps(),keys=bridge.getCurrentKeys();
+  const samples=taps.filter(t=>t.groundTruth&&keys.some(k=>k.c===t.groundTruth));
+  if(samples.length<3)throw new Error('時系列補正には正解ラベルが3件以上必要です。');
+  const C=keys.length,D=8,weights=Array.from({length:C},()=>Array(D).fill(0));
+  let history=[];
+  for(let epoch=0;epoch<40;epoch++){
+    let loss=0,correct=0;
+    for(const t of samples){
+      const x=vectorFor(t),y=keys.findIndex(k=>k.c===t.groundTruth),p=softmax(weights.map(row=>row.reduce((s,w,i)=>s+w*x[i],0)));
+      loss-=Math.log(Math.max(1e-8,p[y]));if(p.indexOf(Math.max(...p))===y)correct++;
+      for(let c=0;c<C;c++){const err=p[c]-(c===y?1:0);for(let j=0;j<D;j++)weights[c][j]-=.045*(err*x[j]+(j===D-1?0:.001*weights[c][j]));}
+    }
+    history.push({loss:loss/samples.length,accuracy:correct/samples.length});
+  }
+  state.temporalWeights=weights;state.temporalKeys=keys.map(k=>k.c);
+  taps.forEach((t,i)=>{
+    const p=softmax(weights.map(row=>row.reduce((s,w,j)=>s+w*vectorFor(t)[j],0)));
+    bridge.setTemporalProb(i,p);
+  });
+  $('temporalStatus').textContent='学習済み · '+samples.length+'ラベル · 40 epoch';
+  $('temporalOutput').textContent='最終Loss '+history.at(-1).loss.toFixed(3)+' / Accuracy '+(history.at(-1).accuracy*100).toFixed(1)+'%';
+  status('layer6','個人データで学習済み','ok');
+  drawTemporal(history);
+}
+function drawTemporal(history) {
+  const c=$('temporalChart'),g=c.getContext('2d'),w=c.width,h=c.height;
+  g.clearRect(0,0,w,h);g.fillStyle='#0b1523';g.fillRect(0,0,w,h);
+  if(!history.length)return;
+  const max=Math.max(...history.map(x=>x.loss),.01);
+  const draw=(key,color,maxV)=>{g.strokeStyle=color;g.lineWidth=3;g.beginPath();history.forEach((v,i)=>{const x=20+(w-40)*i/Math.max(1,history.length-1),y=h-20-(h-40)*v[key]/maxV;if(i===0)g.moveTo(x,y);else g.lineTo(x,y);});g.stroke();};
+  draw('loss','#38bdf8',max);draw('accuracy','#34d399',1);
+}
+async function initializeAll() {
+  await initHand();
+  status('layer7','ローカル辞書 / N-gram準備済み','ok');
+  status('layer5','Web Audio準備済み','warn');
+  status('layer1','YOLO / 輪郭検出を必要時ロード','warn');
+  status('layer3','Depthモデルを必要時ロード','warn');
+  status('layer4','OCR辞書を必要時ロード','warn');
+  status('layer6','ラベル蓄積待ち','warn');
+  progress('基本モデルを準備しました。自動解析ボタンで動画内の指先軌跡を追跡します。');
+}
+function bind() {
+  $('initAi').addEventListener('click',()=>initializeAll().catch(e=>{progress(e.message);status('layer2','初期化失敗','warn');}));
+  $('startAi').addEventListener('click',()=>startAuto().catch(e=>progress(e.message)));
+  $('stopAi').addEventListener('click',stopAuto);
+  $('autoQuad').addEventListener('click',()=>{try{detectQuadrilateral();}catch(e){progress(e.message);}});
+  $('loadYolo').addEventListener('click',()=>detectDeviceBox().catch(e=>{progress(e.message);status('layer1','YOLO失敗 · 手動補正可能','warn');}));
+  $('loadDepth').addEventListener('click',()=>loadDepthModel().then(()=>inferDepth(video)).then(()=>progress('深度推定を実行しました。')).catch(e=>{progress('Depth: '+e.message);status('layer3','Depth読込失敗','warn');}));
+  $('runOcr').addEventListener('click',()=>runOcr().catch(e=>{progress('OCR: '+e.message);status('layer4','OCR失敗','warn');}));
+  $('startAudio').addEventListener('click',()=>startAudio().catch(e=>progress(e.message)));
+  $('stopAudio').addEventListener('click',stopAudio);
+  $('trainTemporal').addEventListener('click',()=>{try{trainTemporal();}catch(e){progress(e.message);}});
+  $('ngramRun').addEventListener('click',languageSuggestions);
+  $('customDepth').addEventListener('change',e=>{const f=e.target.files?.[0];if(f){state.depth=null;loadDepthModel(f).then(()=>inferDepth(video)).catch(err=>progress(err.message));}});
+  $('customYolo').addEventListener('change',e=>{
+    const f=e.target.files?.[0];if(!f)return;
+    const url=URL.createObjectURL(f);
+    getOrt().InferenceSession.create(url,{executionProviders:['wasm']}).then(s=>{state.yolo=s;status('layer1','カスタムONNXモデル読込済み','ok');progress('カスタムモデルを読み込みました。モデル出力はYOLOv8形式を想定します。');}).catch(err=>progress('ONNX: '+err.message));
+  });
+  video.addEventListener('pause',()=>{ /* automatic analysis remains armed but idle */ });
+  video.addEventListener('ended',stopAuto);
+  window.addEventListener('tv:audio-peak',e=>{
+    state.audioPeak=e.detail.score;
+    const taps=getBridge().getTaps();
+    const last=taps.length-1;
+    if(last>=0)getBridge().setTapFeatures(last,{...e.detail.features,uiFlashScore:0});
+  });
+  window.addEventListener('tv:detected-tap',e=>{
+    const n=getBridge().getTaps().length;
+    getBridge().setTapFeatures(n-1,e.detail.features||{});
+  });
+  window.addEventListener('tv:labels-updated',()=>{status('layer6','修正ラベルを検出 · 学習可能','warn');languageSuggestions();});
+}
+document.addEventListener('DOMContentLoaded',bind);
