@@ -234,9 +234,9 @@ async function scanWholeVideo() {
   const playbackPromise=video.play();
   const audioPromise=startAudio().catch(error=>{status('layer5','音声解析なし','warn');console.warn(error);});
   try{await playbackPromise;}catch(error){state.scanRunning=false;state.cancelScan=null;$('simpleStart').disabled=!video.src;throw error;}
-  if(!state.scanRunning)return;
-  await initHand();
-  if(!state.scanRunning)return;
+  if(!state.scanRunning){state.cancelScan=null;return;}
+  try{await initHand();}catch(error){state.scanRunning=false;state.cancelScan=null;$('simpleStart').disabled=!video.src;throw error;}
+  if(!state.scanRunning){state.cancelScan=null;return;}
   state.analysisComplete=false;
   state.analysisError=null;
   state.framesScanned=0;
@@ -292,7 +292,7 @@ async function scanWholeVideo() {
   if(state.enabled.depth){
     try{await loadDepthModel();}catch(error){status('layer3','深度モデル利用不可','warn');console.warn(error);}
   }
-  if(!state.scanRunning)return;
+  if(!state.scanRunning){state.cancelScan=null;return;}
   await audioPromise;
   state.previous.clear();
   state.pendingFlicks.clear();
@@ -802,7 +802,7 @@ async function registerLocalCache() {
 function bind() {
   $('simpleStart').addEventListener('click',()=>{
     if(!state.modelsReady){progress('AIモデルを準備しています。完了までお待ちください。');return;}
-    scanWholeVideo().catch(error=>progress('解析エラー: '+error.message));
+    scanWholeVideo().catch(error=>{state.scanRunning=false;state.cancelScan=null;stopAudio();$('simpleStart').disabled=!video.src;progress('解析エラー: '+error.message);});
   });
   $('simpleReset').addEventListener('click',()=>{
     state.scanRunning=false;state.cancelScan?.();stopAuto();
