@@ -7,8 +7,8 @@
 GitHub Actionsはビルド時にモデルとランタイムをダウンロードし、Pages成果物へ同梱します。ブラウザ実行時のモデル取得先は同じGitHub Pagesオリジンです。
 
 - MediaPipe Hand Landmarker Full: 21 landmarks / hand、最大2手、約7.8MB
-- YOLOv8n-seg ONNX: COCO事前学習済みの汎用インスタンスセグメンテーション
-- Depth Anything V2 Small quantized ONNX: 相対深度推定
+- YOLOv8n-seg ONNX: COCO事前学習済みの汎用インスタンスセグメンテーション（AGPL-3.0由来の重み）
+- Depth Anything V2 Small quantized ONNX: 相対深度推定（Smallモデル Apache-2.0）
 - Tesseract.js + eng / jpn traineddata: OCR
 - ONNX Runtime Web: WebGPUが使える環境では優先、非対応環境ではWASM
 - Browser audio onset analysis: Web Audio APIによる局所的な打鍵音アタック検出
@@ -45,3 +45,13 @@ npm run dev
 ## 利用目的
 
 自分自身のタイピング分析、キーボードUX研究、コンピュータビジョン検証用です。他者の認証情報取得や無断撮影の補助には使用しないでください。
+
+
+## 同梱モデルのライセンス / 取得元
+
+- MediaPipe Hand Landmarker Full: [Google AI Edge / Apache-2.0](https://github.com/google-ai-edge/mediapipe)
+- YOLOv8n-seg ONNX: [unileon-robotics/YOLO8-ONNX](https://huggingface.co/unileon-robotics/YOLO8-ONNX) — upstream Ultralytics weight terms are AGPL-3.0. Confirm the applicable obligations before redistribution or commercial use.
+- Depth Anything V2 Small ONNX: [onnx-community/depth-anything-v2-small](https://huggingface.co/onnx-community/depth-anything-v2-small) — Small model Apache-2.0.
+- Tesseract.js / core: Apache-2.0. Language data comes from [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast).
+
+The GitHub Actions workflow pins the YOLO model to commit `373a78d20b7065044849fd21a5c4eae618231a50` and validates its SHA-256; the MediaPipe and depth models are also SHA-256 checked. Runtime inference is client-side; model files are included in the published static site.
