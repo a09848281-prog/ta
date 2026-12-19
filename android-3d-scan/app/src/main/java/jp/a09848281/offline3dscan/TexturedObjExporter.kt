@@ -110,15 +110,15 @@ object TexturedObjExporter {
         var vertexIndex = 1
         var currentMaterial = Int.MIN_VALUE
         var currentGroup = ""
+        // Reuse these arrays for every triangle; a large OBJ can contain hundreds of thousands of faces.
+        val positions = FloatArray(9)
+        val uvs = FloatArray(6)
 
         DataInputStream(FileInputStream(preview).buffered(256 * 1024)).use { input ->
             require(readIntLe(input) == MAGIC) { "プレビュー形式が一致しません。" }
             val triangles = readIntLe(input)
             repeat(triangles) {
                 val textureId = readIntLe(input)
-                // Reuse fixed scratch arrays; a large OBJ can contain hundreds of thousands of faces.
-                val positions = FloatArray(9)
-                val uvs = FloatArray(6)
                 var observed = true
                 for (corner in 0..2) {
                     val positionOffset = corner * 3
