@@ -169,6 +169,7 @@ function onVideoFrame(now,metadata) {
   schedulePlaybackFrames();
 }
 async function startAuto() {
+  if(!getBridge().hasCorners())throw new Error('自動解析の前に、キーボードの4隅を指定してください。');
   await initHand();
   if(!video || !video.src) throw new Error('先に動画ファイルを読み込んでください。');
   stopAuto();
@@ -204,6 +205,7 @@ async function seekToVideoTime(target) {
 }
 async function scanWholeVideo() {
   if(!video.src||!Number.isFinite(video.duration))throw new Error('先に動画を読み込んでください。');
+  if(!getBridge().hasCorners())throw new Error('全動画走査の前に、キーボードの4隅を指定してください。');
   await initHand();
   stopAuto();
   const button=$('scanVideo');
@@ -306,6 +308,7 @@ async function loadCompressedModel(path) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+function staticDimension(value,fallback){const n=Number(value);return Number.isFinite(n)&&n>0?n:fallback;}
 async function loadDepthModel(file=null) {
   if(state.depth)return state.depth;
   progress('Depth Anything V2 Smallを展開・ロード中（メモリに注意）…');
@@ -319,7 +322,7 @@ async function inferDepth(source) {
   if(!state.depth)return null;
   const runtime=getOrt(),name=state.depth.inputNames[0],meta=state.depth.inputMetadata?.[name];
   const dims=meta?.dimensions||[1,3,518,518];
-  const size=Number(dims[dims.length-1])||518;
+  const size=staticDimension(dims[dims.length-1],518);
   const input=imageTensor(source,size);
   const out=await state.depth.run({[name]:input});
   const key=state.depth.outputNames[0],tensor=out[key];
@@ -356,7 +359,7 @@ async function loadYolo() {
 }
 async function detectDeviceBox() {
   if(!video.videoWidth)throw new Error('動画を先に読み込んでください。');
-  const session=await loadYolo(),name=session.inputNames[0],dims=session.inputMetadata?.[name]?.dimensions||[1,3,480,640],height=Number(dims.at(-2))||480,width=Number(dims.at(-1))||640;
+  const session=await loadYolo(),name=session.inputNames[0],dims=session.inputMetadata?.[name]?.dimensions||[1,3,480,640],height=staticDimension(dims.at(-2),640),width=staticDimension(dims.at(-1),640);
   const tensor=imageTensorRect(video,width,height,[0,0,0],[1,1,1]);
   const out=await session.run({[name]:tensor}),pred=out[session.outputNames[0]];
   const shape=pred.dims,channelsFirst=shape.length===3 && shape[1]<shape[2];
@@ -634,6 +637,17 @@ function bind() {
     state.enabled.language=e.target.checked;
     status('layer7',state.enabled.language?'ローカル候補ON':'文脈候補OFF',state.enabled.language?'ok':'idle');
     if(state.enabled.language)languageSuggestions();
+  });
+  window.addEventListener('tv:profile-toggles',event=>{
+    for(const [key,id] of Object.entries({hand:'toggleHand',yolo:'toggleYolo',depth:'toggleDepth',ocr:'toggleOcr',audio:'toggleAudio',temporal:'toggleTemporal',language:'toggleLanguage'})){
+      if(typeof event.detail?.[key]==='boolean'){
+        const control=$(id);
+        if(control && control.checked!==event.detail[key]){
+          control.checked=event.detail[key];
+          control.dispatchEvent(new Event('change'));
+        }
+      }
+    }
   });
   $('startAi').addEventListener('click',()=>{state.enabled.hand=true;$('toggleHand').checked=true;startAuto().catch(e=>progress(e.message));});
   $('stopAi').addEventListener('click',stopAuto);
