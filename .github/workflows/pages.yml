@@ -37,8 +37,8 @@ jobs:
           echo "f322e2b816501b9dfe88518f7742271f59719fcf46e7cbc42aff46c4f8eddcb5  public/models/yolov8n-seg.onnx" | sha256sum -c -
           curl -fL --retry 3 --retry-delay 2 "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx" -o public/models/depth-anything-v2-small-quantized.onnx
           echo "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d  public/models/depth-anything-v2-small-quantized.onnx" | sha256sum -c -
-          curl -fL --retry 3 --retry-delay 2 "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata.gz" -o public/lang/eng.traineddata.gz
-          curl -fL --retry 3 --retry-delay 2 "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/jpn.traineddata.gz" -o public/lang/jpn.traineddata.gz
+          curl -fL --retry 3 --retry-delay 2 "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata" -o public/lang/eng.traineddata
+          curl -fL --retry 3 --retry-delay 2 "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/jpn.traineddata" -o public/lang/jpn.traineddata
           du -h public/models/* public/lang/*
       - name: Build static application
         run: npm run build
