@@ -271,6 +271,13 @@ async function scanWholeVideo() {
     : (portrait?'phone-flick':'ipad-qwerty-landscape');
   $('device').value=autoDevice;
   $('device').dispatchEvent(new Event('change'));
+  if(detectedRegion){
+    // The detector finds the whole device screen. The software keyboard usually occupies its lower portion.
+    const lerp=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+    const leftTop=lerp(autoQuad[0],autoQuad[3],.53);
+    const rightTop=lerp(autoQuad[1],autoQuad[2],.53);
+    getBridge().setCorners([leftTop,rightTop,autoQuad[2],autoQuad[3]]);
+  }
 
   // The model assets are already on-device. Create only one heavy ONNX session at a time.
   if(state.yolo){try{state.yolo.release();}catch{}state.yolo=null;}
