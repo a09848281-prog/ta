@@ -341,7 +341,7 @@ function trainTemporal() {
   const bridge=getBridge(),taps=bridge.getTaps(),keys=bridge.getCurrentKeys();
   const samples=taps.filter(t=>t.groundTruth&&keys.some(k=>k.c===t.groundTruth));
   if(samples.length<3)throw new Error('時系列補正には正解ラベルが3件以上必要です。');
-  const C=keys.length,D=8,weights=Array.from({length:C},()=>Array(D).fill(0));
+  const C=keys.length,D=8,previous=bridge.getTemporalState?.(),weights=(previous?.weights&&JSON.stringify(previous.keys)===JSON.stringify(keys.map(k=>k.c)))?previous.weights.map(row=>row.slice()):Array.from({length:C},()=>Array(D).fill(0));
   let history=[];
   for(let epoch=0;epoch<40;epoch++){
     let loss=0,correct=0;
@@ -352,7 +352,7 @@ function trainTemporal() {
     }
     history.push({loss:loss/samples.length,accuracy:correct/samples.length});
   }
-  state.temporalWeights=weights;state.temporalKeys=keys.map(k=>k.c);
+  state.temporalWeights=weights;state.temporalKeys=keys.map(k=>k.c);bridge.setTemporalState({weights,keys:state.temporalKeys});
   taps.forEach((t,i)=>{
     const p=softmax(weights.map(row=>row.reduce((s,w,j)=>s+w*vectorFor(t)[j],0)));
     bridge.setTemporalProb(i,p);
