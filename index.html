@@ -285,7 +285,7 @@ function mixPrediction(tap,useTemperature){
  const rawHead=headProbabilities(f,useTemperature?temperatures.head:1);
  const head=rawHead||Array(currentKeys.length).fill(0);
  const hasHead=!!rawHead, wc=hasHead?ensembleWeights.coord:1, wh=hasHead?ensembleWeights.head:0;
- let p=coord.map((v,i)=>v*wc+head[i]*wh);const sum=p.reduce((a,b)=>a+b,0)||1;p=p.map(v=>v/sum);
+ let p=coord.map((v,i)=>v*wc+head[i]*wh);if(Array.isArray(tap.temporalProb)&&tap.temporalProb.length===p.length)p=p.map((v,i)=>v*.75+tap.temporalProb[i]*.25);const sum=p.reduce((a,b)=>a+b,0)||1;p=p.map(v=>v/sum);
  return{p,coord,head,hasHead};
 }
 function rankForTap(tap){
@@ -366,7 +366,7 @@ function renderSelected(){
  arr.forEach((v,i)=>{html+='<div class="candidate"><div class="candidate-top"><b>'+(i+1)+'. '+(v.char===' '?'␣':escapeHtml(v.char))+'</b><span>'+(v.prob*100).toFixed(1)+'%</span></div><div class="bar"><i style="width:'+(v.prob*100)+'%"></i></div></div>';});
  html+='</div><div class="tiny" style="margin-top:8px">座標モデル：'+escapeHtml(r.candidates.slice().sort((a,b)=>b.coordProb-a.coordProb)[0]?.char||'—')+' ／ 学習ヘッド：'+(r.streams.hasHead?escapeHtml(r.candidates.slice().sort((a,b)=>b.headProb-a.headProb)[0]?.char||'—'):'未学習')+'</div>';
  box.innerHTML=html;
- $('truthSelect').addEventListener('change',e=>{tap.groundTruth=e.target.value||null;updateAffine();trainSmallHead(false);refreshAll();});
+ $('truthSelect').addEventListener('change',e=>{tap.groundTruth=e.target.value||null;updateAffine();trainSmallHead(false);refreshAll();window.dispatchEvent(new Event('tv:labels-updated'));});
  const bestCoord=currentKeys[r.streams.coord.indexOf(Math.max(...r.streams.coord))]?.c||'—';
  const bestHead=r.streams.hasHead?(currentKeys[r.streams.head.indexOf(Math.max(...r.streams.head))]?.c||'—'):'未学習';
  $('modelBreakdown').innerHTML='<span>coord: '+escapeHtml(bestCoord)+'</span><span>head: '+escapeHtml(bestHead)+'</span>';
@@ -422,6 +422,26 @@ function calibrate(){
  temperatures.coord=fitTemperature(recordsCoord);if(recordsHead.length)temperatures.head=fitTemperature(recordsHead);
  refreshAll();
 }
+
+window.TypingVisionBridge = {
+  getTaps:()=>taps.map(t=>({...t,rawCoord:{...t.rawCoord},correctedCoord:{...t.correctedCoord},features:{...(t.features||{})}})),
+  getCurrentKeys:()=>currentKeys.map(k=>({...k})),
+  setCorners:(points)=>{corners=points.map(p=>({x:p.x,y:p.y}));updateHomography();drawOverlay();},
+  setTapFeatures:(index,features)=>{if(!taps[index])return;taps[index].features={...(taps[index].features||{}),...features};refreshAll();},
+  setTemporalProb:(index,prob)=>{if(!taps[index]||!Array.isArray(prob))return;taps[index].temporalProb=prob.slice();refreshAll();},
+  resetAutoTaps:()=>{$('autoTapCount').textContent='0';}
+};
+window.addEventListener('tv:detected-tap',ev=>{
+  if(!video.videoWidth)return;
+  const index=taps.length;
+  addTap(ev.detail.x,ev.detail.y);
+  if(taps[index])taps[index].features={...(taps[index].features||{}),...(ev.detail.features||{}),source:ev.detail.source||'auto'};
+  refreshAll();
+});
+window.addEventListener('tv:audio-peak',ev=>{
+  if(taps.length){const t=taps[taps.length-1];t.features={...(t.features||{}),audioPeakScore:ev.detail.score||0};refreshAll();}
+});
+
 function buildResults(){
  const labeled=taps.filter(t=>t.groundTruth);const before=reliabilityData(false),after=reliabilityData(true);
  return{schemaVersion:'1.0.0',language:$('language').value,deviceProfile:$('device').value,totalTaps:taps.length,calibration:{temperatures, fusionMode:'linear',weights:ensembleWeights,affine},metrics:{nllBefore:Number($('nllBefore').textContent)||null,nllAfter:Number($('nllAfter').textContent)||null,eceBefore:Number($('eceBefore').textContent)||null,eceAfter:Number($('eceAfter').textContent)||null,top1:labeled.length?after.corr.filter(Boolean).length/labeled.length:null,top3:labeled.length?labeled.filter(t=>rankForTap(t).candidates.slice(0,3).some(c=>c.char===t.groundTruth)).length/labeled.length:null},taps:taps.map((t,i)=>({tapIndex:i+1,time:t.time,groundTruth:t.groundTruth,rawCoord:t.rawCoord,correctedCoord:t.correctedCoord,candidates:rankForTap(t).candidates.slice(0,8).map(c=>({char:c.char,prob:Number(c.prob.toFixed(6))}))}))};
@@ -430,11 +450,11 @@ function saveBlob(name,data,type){
  const blob=new Blob([data],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function exportResults(){saveBlob('typing-vision-results.json',JSON.stringify(buildResults(),null,2),'application/json');}
-function snapshotProfile(){return{schemaVersion:'1.0.0',profileName,settings:{language:$('language').value,device:$('device').value,fps:Number($('fpsInput').value)},corners,affine,temperatures,ensembleWeights,headWeights,trainingHistory,taps:taps.map(t=>({tapIndex:t.tapIndex,time:t.time,groundTruth:t.groundTruth,rawCoord:t.rawCoord,correctedCoord:t.correctedCoord,features:t.features}))};}
+function snapshotProfile(){return{schemaVersion:'1.0.0',profileName,settings:{language:$('language').value,device:$('device').value,fps:Number($('fpsInput').value)},corners,affine,temperatures,ensembleWeights,headWeights,trainingHistory,taps:taps.map(t=>({tapIndex:t.tapIndex,time:t.time,groundTruth:t.groundTruth,rawCoord:t.rawCoord,correctedCoord:t.correctedCoord,features:t.features,temporalProb:t.temporalProb}))};}
 function applyProfile(p){
  profileName=p.profileName||'imported';$('profileName').value=profileName;
  if(p.settings){$('language').value=p.settings.language||'ja';$('device').value=p.settings.device||'ipad-qwerty-landscape';$('fpsInput').value=p.settings.fps||60;}
- corners=p.corners||null;affine=p.affine||{a:1,b:0,c:0,d:0,e:1,f:0};temperatures=p.temperatures||{coord:1,head:1};ensembleWeights=p.ensembleWeights||{coord:.7,head:.3};headWeights=p.headWeights||null;trainingHistory=p.trainingHistory||[];taps=(p.taps||[]).map(t=>({...t,features:t.features||featuresFor(t.rawCoord.x,t.rawCoord.y)}));updateHomography();updateKeys();refreshAll();drawLoss();
+ corners=p.corners||null;affine=p.affine||{a:1,b:0,c:0,d:0,e:1,f:0};temperatures=p.temperatures||{coord:1,head:1};ensembleWeights=p.ensembleWeights||{coord:.7,head:.3};headWeights=p.headWeights||null;trainingHistory=p.trainingHistory||[];taps=(p.taps||[]).map(t=>({...t,features:t.features||featuresFor(t.rawCoord.x,t.rawCoord.y),temporalProb:t.temporalProb}));updateHomography();updateKeys();refreshAll();drawLoss();
 }
 function openDb(){
  return new Promise(resolve=>{if(!('indexedDB'in window)){resolve(null);return;}const req=indexedDB.open('TypingVisionLab',1);req.onupgradeneeded=()=>{req.result.createObjectStore('profiles',{keyPath:'name'});};req.onsuccess=()=>{db=req.result;resolve(db);};req.onerror=()=>resolve(null);});
