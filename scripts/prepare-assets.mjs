@@ -22,12 +22,14 @@ async function copySelected(source, destination, predicate) {
   }
 }
 
-// MediaPipe task runtime is fully self-hosted.
-await copySelected(
-  path.join(root, 'node_modules/@mediapipe/tasks-vision/wasm'),
-  path.join(root, 'public/vendor/mediapipe/wasm'),
-  name => name.endsWith('.wasm') || name.endsWith('.mjs') || name.endsWith('.js')
-);
+// MediaPipe FilesetResolver.forVisionTasks() uses the internal SIMD loader
+// on modern browsers. Keep only this pair for the iPad 9 / current Safari target.
+const mpSource = path.join(root, 'node_modules/@mediapipe/tasks-vision/wasm');
+const mpTarget = path.join(root, 'public/vendor/mediapipe/wasm');
+await fs.mkdir(mpTarget, { recursive: true });
+for (const name of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']) {
+  await fs.copyFile(path.join(mpSource, name), path.join(mpTarget, name));
+}
 
 // ONNX Runtime WASM-only entry is bundled by Vite and emits only its
 // required single-threaded/SIMD WASM asset. Do not duplicate it in public/.
