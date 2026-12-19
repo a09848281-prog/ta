@@ -388,25 +388,17 @@ class ReconstructionEngine {
         return result
     }
 
+    /**
+     * Selects frames across the entire capture, not just the beginning. A greedy early-frame walk can hit the
+     * key-frame cap before the user has walked around to the back of the object.
+     */
     private fun selectKeyFrames(frames: List<Meta>, maximum: Int): List<Meta> {
         if (frames.size <= maximum) return frames
-        val selected = ArrayList<Meta>()
-        selected += frames.first()
-        for (candidate in frames.drop(1)) {
-            if (selected.size >= maximum) break
-            val last = selected.last()
-            val distance = distance(last.translation, candidate.translation)
-            val angle = angleBetween(forward(last.rotation), forward(candidate.rotation))
-            if (distance >= MIN_KEYFRAME_BASELINE || angle >= MIN_KEYFRAME_ROTATION_DEG) selected += candidate
-        }
-        if (selected.size < min(3, maximum)) {
-            selected.clear()
-            for (i in 0 until maximum) {
-                val index = (i.toDouble() * (frames.size - 1) / (maximum - 1).coerceAtLeast(1)).roundToInt()
-                val item = frames[index]
-                if (selected.none { it.index == item.index }) selected += item
-            }
-        }
+        val lastSlot = (maximum - 1).coerceAtLeast(1)
+        val selected = (0 until maximum).map { slot ->
+            val index = (slot.toDouble() * (frames.size - 1) / lastSlot).roundToInt()
+            frames[index]
+        }.distinctBy { it.index }
         return selected.sortedBy { it.index }
     }
 
