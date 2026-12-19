@@ -696,7 +696,11 @@ async function registerLocalCache() {
       await navigator.serviceWorker.register(localPath('sw.js'),{scope:BASE});
       await navigator.serviceWorker.ready;
     }
-    const cache=('caches' in window)?await caches.open('tv-static-v3'):null;
+    let cache=null;
+    if('caches' in window){
+      try{cache=await caches.open('tv-static-v3');}
+      catch(cacheError){console.warn('Cache API unavailable; using network-loaded models:',cacheError);}
+    }
     for(let i=0;i<assets.length;i++){
       const path=assets[i],url=localPath(path);
       let cached=cache?await cache.match(url):null;
