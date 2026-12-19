@@ -34,13 +34,22 @@ class MainActivity : Activity() {
     private lateinit var saveButton: Button
     private lateinit var exportButton: Button
     private lateinit var discardButton: Button
+    private lateinit var buildModelButton: Button
+    private lateinit var viewModelButton: Button
+    private lateinit var exportMeshButton: Button
+    private lateinit var buildProgressText: TextView
     private lateinit var qualitySpinner: Spinner
 
     private var arSession: Session? = null
     private var currentStore: ScanDataStore? = null
     private var scanning = false
+    private var isSaving = false
+    @Volatile private var isBuildingModel = false
+    @Volatile private var cancelReconstruction = false
     private var selectedQuality = ScanRenderer.Quality.STANDARD
     private var projectSaved = false
+    private var builtPreviewFile: java.io.File? = null
+    private var builtPlyFile: java.io.File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -171,11 +180,29 @@ class MainActivity : Activity() {
         discardButton = makeButton("未保存データを破棄") { discardUnsavedScan() }
         controls.addView(discardButton)
 
+        val buildRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buildModelButton = makeButton("3Dモデル再構築") { startReconstruction() }
+        viewModelButton = makeButton("3Dモデル表示") { openMeshPreview() }
+        buildRow.addView(buildModelButton, weightedButtonParams())
+        buildRow.addView(viewModelButton, weightedButtonParams())
+        controls.addView(buildRow)
+
+        exportMeshButton = makeButton("再構築メッシュPLYを書き出し") { requestMeshExport() }
+        controls.addView(exportMeshButton)
+
+        buildProgressText = TextView(this).apply {
+            text = "撮影を終了すると、写真から端末内でメッシュを再構築できます。"
+            textSize = 11f
+            setTextColor(Color.rgb(85, 95, 105))
+            setPadding(dp(3), dp(5), dp(3), dp(2))
+        }
+        controls.addView(buildProgressText)
+
         val note = TextView(this).apply {
-            text = "現在の出力は疎な特徴点PLYです。表面メッシュ・テクスチャは未実装です。"
+            text = "赤い斜線は、複数写真による裏付けが足りない実際のメッシュ面を示します。色は撮影画像から頂点カラーとして焼き込みます。"
             textSize = 11f
             setTextColor(Color.rgb(110, 110, 110))
-            setPadding(dp(2), dp(5), dp(2), 0)
+            setPadding(dp(2), dp(3), dp(2), 0)
         }
         controls.addView(note)
         root.addView(controls)
@@ -200,8 +227,9 @@ class MainActivity : Activity() {
             return
         }
 
-        if (currentStore != null && !projectSaved && renderer.snapshotPoints().isNotEmpty()) {
-            showError("前回の未保存スキャンがあります。先に内部保存・PLY書き出し、または破棄を行ってください。")
+        if (currentStore != null && !projectSaved &&
+            (renderer.snapshotPoints().isNotEmpty() || (currentStore?.frameCount ?: 0) > 0)) {
+            showError("前回の未保存スキャンがあります。先に内部保存・モデル再構築・または破棄を行ってください。")
             return
         }
 
@@ -253,26 +281,41 @@ class MainActivity : Activity() {
     }
 
     private fun saveToInternalStorage() {
-        if (scanning) return
+        if (scanning || isSaving || isBuildingModel) return
         val store = currentStore ?: run {
             showError("保存するスキャンデータがありません。")
             return
         }
         val snapshot = renderer.snapshotPoints()
-        if (snapshot.size < MIN_EXPORT_POINTS) {
-            showError("点群が少なすぎます。対象をゆっくり撮影してから終了してください。")
+        if (snapshot.size < MIN_EXPORT_POINTS && store.frameCount < 3) {
+            showError("保存できる点群・写真が不足しています。対象をゆっくり撮影してください。")
             return
         }
-        try {
-            val folder = store.saveProject(snapshot, selectedQuality.name, renderer.coverageSnapshot())
-            store.shutdown()
-            projectSaved = true
-            updateControls()
-            statusText.text = "内部保存しました: ${folder.name}"
-            Toast.makeText(this, "アプリ内に保存しました", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            showError("保存に失敗しました: ${e.localizedMessage ?: e.javaClass.simpleName}")
-        }
+        isSaving = true
+        updateControls()
+        buildProgressText.text = "写真とプロジェクト情報を安全に保存しています…"
+        Thread({
+            try {
+                val folder = store.saveProject(snapshot, selectedQuality.name, renderer.coverageSnapshot())
+                store.shutdown()
+                runOnUiThread {
+                    projectSaved = true
+                    isSaving = false
+                    builtPreviewFile = java.io.File(folder, "mesh_preview.bin").takeIf { it.isFile }
+                    builtPlyFile = java.io.File(folder, "surface_mesh.ply").takeIf { it.isFile }
+                    buildProgressText.text = "内部保存しました: ${folder.name}"
+                    statusText.text = "スキャンデータを端末内に保存しました。"
+                    updateControls()
+                    Toast.makeText(this, "アプリ内に保存しました", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isSaving = false
+                    updateControls()
+                    showError("保存に失敗しました: ${e.localizedMessage ?: e.javaClass.simpleName}")
+                }
+            }
+        }, "offline-scan-save").start()
     }
 
     private fun discardUnsavedScan() {
@@ -288,6 +331,95 @@ class MainActivity : Activity() {
         countText.text = "点群 0 点　/　画像 0 枚"
         statusText.text = "未保存スキャンを破棄しました。"
         updateControls()
+    }
+
+    private fun startReconstruction() {
+        if (scanning || isSaving) {
+            showError("再構築の前にスキャン・保存を終了してください。")
+            return
+        }
+        if (isBuildingModel) {
+            cancelReconstruction = true
+            buildProgressText.text = "再構築のキャンセルを要求しました…"
+            return
+        }
+        val store = currentStore ?: run {
+            showError("再構築するスキャンプロジェクトがありません。")
+            return
+        }
+        if (store.frameCount < 3) {
+            showError("写真が3枚未満です。対象の周囲をゆっくり移動して撮影してください。")
+            return
+        }
+        cancelReconstruction = false
+        isBuildingModel = true
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        buildModelButton.text = "再構築をキャンセル"
+        buildProgressText.text = "端末内で複数画像の視差を解析しています…"
+        updateControls()
+
+        Thread({
+            try {
+                store.awaitIdle()
+                val result = ReconstructionEngine().build(
+                    store.rootDir,
+                    selectedQuality,
+                    { cancelReconstruction },
+                    { message -> runOnUiThread { buildProgressText.text = message } }
+                )
+                runOnUiThread {
+                    builtPreviewFile = result.previewFile
+                    builtPlyFile = result.plyFile
+                    buildProgressText.text =
+                        "完成: ${result.vertexCount.toLocaleString()}頂点 / ${result.triangleCount.toLocaleString()}面 / 未観測 ${result.underObservedPercent}%"
+                    statusText.text = "端末内の3D再構築が完了しました。赤い斜線は撮影情報が不足する表面です。"
+                    Toast.makeText(this, "3Dメッシュを作成しました", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: InterruptedException) {
+                runOnUiThread { buildProgressText.text = "再構築をキャンセルしました。撮影データは残っています。" }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    buildProgressText.text = "再構築できませんでした: ${e.localizedMessage ?: e.javaClass.simpleName}"
+                    showError("再構築に失敗しました: ${e.localizedMessage ?: e.javaClass.simpleName}")
+                }
+            } finally {
+                runOnUiThread {
+                    isBuildingModel = false
+                    cancelReconstruction = false
+                    buildModelButton.text = "3Dモデル再構築"
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    updateControls()
+                }
+            }
+        }, "offline-mvs-reconstruction").start()
+    }
+
+    private fun openMeshPreview() {
+        val file = builtPreviewFile?.takeIf { it.isFile }
+            ?: currentStore?.let { java.io.File(it.rootDir, "mesh_preview.bin").takeIf { f -> f.isFile } }
+        if (file == null) {
+            showError("先に3Dモデルを再構築してください。")
+            return
+        }
+        startActivity(Intent(this, MeshPreviewActivity::class.java).putExtra(
+            MeshPreviewActivity.EXTRA_PREVIEW_PATH, file.absolutePath
+        ))
+    }
+
+    private fun requestMeshExport() {
+        val file = builtPlyFile?.takeIf { it.isFile }
+            ?: currentStore?.let { java.io.File(it.rootDir, "surface_mesh.ply").takeIf { f -> f.isFile } }
+        if (file == null) {
+            showError("先に3Dモデルを再構築してください。")
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, "offline_surface_mesh.ply")
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_CREATE_MESH_PLY)
     }
 
     private fun requestPlyExport() {
@@ -308,6 +440,7 @@ class MainActivity : Activity() {
         startActivityForResult(intent, REQUEST_CREATE_PLY)
     }
 
+
     @Deprecated("Handled for compatibility with the platform document picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -316,8 +449,17 @@ class MainActivity : Activity() {
         try {
             val output = contentResolver.openOutputStream(uri)
                 ?: throw IOException("保存先を開けませんでした")
-            output.use { PLYWriter.write(renderer.snapshotPoints(), it) }
-            Toast.makeText(this, "PLYを書き出しました", Toast.LENGTH_SHORT).show()
+            output.use {
+                if (requestCode == REQUEST_CREATE_MESH_PLY) {
+                    val mesh = builtPlyFile?.takeIf { file -> file.isFile }
+                        ?: currentStore?.let { store -> java.io.File(store.rootDir, "surface_mesh.ply").takeIf { file -> file.isFile } }
+                        ?: throw IOException("再構築メッシュが見つかりません")
+                    mesh.inputStream().use { input -> input.copyTo(it) }
+                } else {
+                    PLYWriter.write(renderer.snapshotPoints(), it)
+                }
+            }
+            Toast.makeText(this, if (requestCode == REQUEST_CREATE_MESH_PLY) "表面メッシュPLYを書き出しました" else "点群PLYを書き出しました", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             showError("PLY書き出しに失敗しました: ${e.localizedMessage ?: e.javaClass.simpleName}")
         }
@@ -371,12 +513,18 @@ class MainActivity : Activity() {
 
     private fun updateControls() {
         if (!::startButton.isInitialized) return
-        startButton.isEnabled = !scanning
+        startButton.isEnabled = !scanning && !isSaving && !isBuildingModel
         stopButton.isEnabled = scanning
-        saveButton.isEnabled = !scanning && currentStore != null && !projectSaved
+        saveButton.isEnabled = !scanning && !isSaving && !isBuildingModel && currentStore != null && !projectSaved
         exportButton.isEnabled = !scanning && renderer.snapshotPoints().isNotEmpty()
-        discardButton.isEnabled = !scanning && currentStore != null && !projectSaved
-        qualitySpinner.isEnabled = !scanning
+        discardButton.isEnabled = !scanning && !isSaving && !isBuildingModel && currentStore != null && !projectSaved
+        qualitySpinner.isEnabled = !scanning && !isSaving && !isBuildingModel
+        buildModelButton.isEnabled = !scanning && !isSaving && currentStore != null &&
+            (currentStore?.frameCount ?: 0) >= 3
+        viewModelButton.isEnabled = builtPreviewFile?.isFile == true ||
+            currentStore?.let { java.io.File(it.rootDir, "mesh_preview.bin").isFile } == true
+        exportMeshButton.isEnabled = builtPlyFile?.isFile == true ||
+            currentStore?.let { java.io.File(it.rootDir, "surface_mesh.ply").isFile } == true
     }
 
     private fun currentDisplayRotation(): Int = when (windowManager.defaultDisplay.rotation) {
@@ -401,6 +549,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_CAMERA = 4101
         private const val REQUEST_CREATE_PLY = 4102
+        private const val REQUEST_CREATE_MESH_PLY = 4103
         private const val MIN_EXPORT_POINTS = 20
     }
 }
