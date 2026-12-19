@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var buildModelButton: Button
     private lateinit var viewModelButton: Button
     private lateinit var exportMeshButton: Button
+    private lateinit var exportTexturedObjButton: Button
     private lateinit var buildProgressText: TextView
     private lateinit var qualitySpinner: Spinner
 
@@ -192,6 +193,8 @@ class MainActivity : Activity() {
 
         exportMeshButton = makeButton("再構築メッシュPLYを書き出し") { requestMeshExport() }
         controls.addView(exportMeshButton)
+        exportTexturedObjButton = makeButton("写真テクスチャ付きOBJ ZIPを書き出し") { requestTexturedObjExport() }
+        controls.addView(exportTexturedObjButton)
 
         buildProgressText = TextView(this).apply {
             text = "撮影を終了すると、写真から端末内でメッシュを再構築できます。"
@@ -202,7 +205,7 @@ class MainActivity : Activity() {
         controls.addView(buildProgressText)
 
         val note = TextView(this).apply {
-            text = "赤い斜線は、複数写真による裏付けが足りない実際のメッシュ面を示します。色は撮影画像から頂点カラーとして焼き込みます。"
+            text = "赤い斜線は複数視点の裏付けが不足する面です。3D表示とOBJ ZIPには撮影写真のUVテクスチャを使用します。PLYには頂点カラーを保存します。"
             textSize = 11f
             setTextColor(Color.rgb(110, 110, 110))
             setPadding(dp(2), dp(3), dp(2), 0)
@@ -425,6 +428,22 @@ class MainActivity : Activity() {
         startActivityForResult(intent, REQUEST_CREATE_MESH_PLY)
     }
 
+    private fun requestTexturedObjExport() {
+        val projectDir = builtPreviewFile?.parentFile
+            ?: currentStore?.rootDir?.takeIf { java.io.File(it, "mesh_preview.bin").isFile }
+        if (projectDir == null || !java.io.File(projectDir, "mesh_preview.bin").isFile) {
+            showError("先に3Dモデルを再構築してください。")
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "offline_textured_surface_obj.zip")
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_CREATE_TEXTURED_OBJ)
+    }
+
     private fun requestPlyExport() {
         if (scanning) {
             showError("先にスキャンを終了してください。")
@@ -447,22 +466,35 @@ class MainActivity : Activity() {
     @Deprecated("Handled for compatibility with the platform document picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if ((requestCode != REQUEST_CREATE_PLY && requestCode != REQUEST_CREATE_MESH_PLY) || resultCode != RESULT_OK) return
+        if ((requestCode != REQUEST_CREATE_PLY && requestCode != REQUEST_CREATE_MESH_PLY &&
+                requestCode != REQUEST_CREATE_TEXTURED_OBJ) || resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         try {
             val output = contentResolver.openOutputStream(uri)
                 ?: throw IOException("保存先を開けませんでした")
             output.use {
-                if (requestCode == REQUEST_CREATE_MESH_PLY) {
-                    val mesh = builtPlyFile?.takeIf { file -> file.isFile }
-                        ?: currentStore?.let { store -> java.io.File(store.rootDir, "surface_mesh.ply").takeIf { file -> file.isFile } }
-                        ?: throw IOException("再構築メッシュが見つかりません")
-                    mesh.inputStream().use { input -> input.copyTo(it) }
-                } else {
-                    PLYWriter.write(renderer.snapshotPoints(), it)
+                when (requestCode) {
+                    REQUEST_CREATE_TEXTURED_OBJ -> {
+                        val projectDir = builtPreviewFile?.parentFile
+                            ?: currentStore?.rootDir?.takeIf { java.io.File(it, "mesh_preview.bin").isFile }
+                            ?: throw IOException("再構築プロジェクトが見つかりません")
+                        TexturedObjExporter.writeZip(projectDir, it)
+                    }
+                    REQUEST_CREATE_MESH_PLY -> {
+                        val mesh = builtPlyFile?.takeIf { file -> file.isFile }
+                            ?: currentStore?.let { store -> java.io.File(store.rootDir, "surface_mesh.ply").takeIf { file -> file.isFile } }
+                            ?: throw IOException("再構築メッシュが見つかりません")
+                        mesh.inputStream().use { input -> input.copyTo(it) }
+                    }
+                    else -> PLYWriter.write(renderer.snapshotPoints(), it)
                 }
             }
-            Toast.makeText(this, if (requestCode == REQUEST_CREATE_MESH_PLY) "表面メッシュPLYを書き出しました" else "点群PLYを書き出しました", Toast.LENGTH_SHORT).show()
+            val message = when (requestCode) {
+                REQUEST_CREATE_TEXTURED_OBJ -> "写真テクスチャ付きOBJ ZIPを書き出しました"
+                REQUEST_CREATE_MESH_PLY -> "表面メッシュPLYを書き出しました"
+                else -> "点群PLYを書き出しました"
+            }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             showError("PLY書き出しに失敗しました: ${e.localizedMessage ?: e.javaClass.simpleName}")
         }
@@ -528,6 +560,8 @@ class MainActivity : Activity() {
             currentStore?.let { java.io.File(it.rootDir, "mesh_preview.bin").isFile } == true
         exportMeshButton.isEnabled = builtPlyFile?.isFile == true ||
             currentStore?.let { java.io.File(it.rootDir, "surface_mesh.ply").isFile } == true
+        exportTexturedObjButton.isEnabled = builtPreviewFile?.isFile == true ||
+            currentStore?.let { java.io.File(it.rootDir, "mesh_preview.bin").isFile } == true
     }
 
     private fun currentDisplayRotation(): Int = when (windowManager.defaultDisplay.rotation) {
@@ -553,6 +587,7 @@ class MainActivity : Activity() {
         private const val REQUEST_CAMERA = 4101
         private const val REQUEST_CREATE_PLY = 4102
         private const val REQUEST_CREATE_MESH_PLY = 4103
+        private const val REQUEST_CREATE_TEXTURED_OBJ = 4104
         private const val MIN_EXPORT_POINTS = 20
     }
 }
