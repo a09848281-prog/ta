@@ -92,6 +92,49 @@ main.app-main .panel{width:100%}
   .simple-actions #simpleStop{grid-column:1/-1;min-height:36px}
   .stage{max-height:45vh}
 }
+<style id="simple-final-ui">
+main.app-main{display:block;max-width:900px;padding:12px}
+main.app-main>details,main.app-main>section{display:none!important}
+.simple-home{padding:16px;background:linear-gradient(145deg,#17283d,#0f1b2a);border:1px solid #344c66}
+.simple-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}
+.simple-heading h1{font-size:23px;line-height:1.2;margin:0;color:#f3f8ff}
+.simple-heading p{font-size:12px;color:#b0c2d7;margin:4px 0 0}
+.simple-upload{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.simple-upload-button{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;border-radius:11px;background:#173c5a;border:1px solid #4684ad;color:#e5f4ff;font-size:14px;font-weight:700}
+#videoFile{max-width:min(100%,320px);font-size:12px;color:#c6d8eb}
+#simpleFileName{font-size:11px;color:#a9bbcf;overflow-wrap:anywhere}
+#simplePreview .stage-wrap{margin:0;min-height:180px;border-radius:12px}
+#simplePreview .stage{max-height:52vh;aspect-ratio:16/9}
+#simplePreview video{object-fit:contain}
+#simplePreview canvas{pointer-events:none}
+.simple-actions{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:10px;margin-top:14px}
+.simple-actions button{min-height:50px;font-size:15px;font-weight:750}
+.simple-actions button.primary{background:#087f9f;border-color:#38bdf8}
+.simple-actions button:disabled{opacity:.42}
+.simple-progress{min-height:46px;margin-top:12px;padding:12px;border:1px solid #314962;border-radius:10px;background:#0a1726;color:#d4e5f6;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.simple-results{margin-top:16px;padding-top:14px;border-top:1px solid #34485f}
+.simple-results h2{font-size:16px;margin:0 0 8px}
+.simple-results h3{font-size:13px;margin:14px 0 7px;color:#d8ebff}
+.result-summary{font-size:12px;color:#bfd2e6;margin-bottom:12px}
+.sequence-item{padding:9px 10px;margin:6px 0;background:#0b1827;border:1px solid #30465e;border-radius:9px;font-size:13px;overflow-wrap:anywhere}
+.sequence-item strong{color:#dff4ff}
+.tap-result{padding:11px 0;border-bottom:1px solid #293d54}
+.tap-result-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#d9e9f7;margin-bottom:7px}
+.tap-candidates{display:flex;flex-wrap:wrap;gap:6px}
+.tap-candidate{display:inline-flex;gap:5px;align-items:center;border:1px solid #3a526b;background:#15273b;border-radius:7px;padding:5px 8px;font-size:12px}
+.tap-candidate b{font-size:15px;color:#f0f8ff}
+.tap-candidate small{font-size:10px;color:#aec3d9}
+.result-footnote{font-size:11px;color:#91a8c0;line-height:1.5;margin-top:12px}
+.hidden-config{display:none!important}
+@media(max-width:650px){
+ main.app-main{padding:8px}
+ .simple-home{padding:12px}
+ .simple-heading h1{font-size:20px}
+ .simple-actions{gap:7px}
+ .simple-actions button{min-height:46px;font-size:14px;padding:7px}
+ #simplePreview .stage{max-height:43vh}
+}
+</style>
 </style>
 </style>
 </head>
@@ -102,30 +145,34 @@ main.app-main .panel{width:100%}
 </header>
 <main class="app-main">
 <div class="panel simple-home">
-  <div class="simple-heading"><div><h2>かんたん動画解析</h2><p>画面の案内どおりに進めるだけです。</p></div><span id="simpleVideoStatus" class="pill">動画未選択</span></div>
-  <div class="simple-steps">
-    <div><b>1</b><span>動画を選ぶ</span></div>
-    <div><b>2</b><span>キーボードの範囲を指定</span></div>
-    <div><b>3</b><span>解析スタート</span></div>
+  <div class="simple-heading">
+    <div><h1>Typing Vision</h1><p>動画から打った文字を自動で解析します。</p></div>
+    <span id="simpleVideoStatus" class="pill">準備中…</span>
   </div>
-  <div class="simple-fields">
-    <div class="field"><label>解析する動画</label><div class="simple-file"><input id="videoFile" type="file" accept="video/*"><span>動画ファイルを選択</span></div></div>
-    <div class="field"><label for="device">デバイス / 配列</label><select id="device">
-      <option value="phone-flick">スマホ：日本語フリック（12キー）</option>
+  <div class="simple-upload">
+    <label class="simple-upload-button" for="videoFile">動画をアップロード</label>
+    <input id="videoFile" type="file" accept="video/*">
+    <span id="simpleFileName">動画が選択されていません</span>
+  </div>
+  <div id="simplePreview"></div>
+  <div class="simple-actions">
+    <button id="simpleStart" class="primary" disabled>スタート</button>
+    <button id="simpleReset" disabled>リセット</button>
+    <button id="simpleResultsButton" disabled>結果</button>
+  </div>
+  <div id="simpleProgress" class="simple-progress">AIモデルを準備しています。初回はモデルを端末に保存します。</div>
+  <div id="simpleResults" class="simple-results" hidden></div>
+  <p class="simple-note">動画・解析結果はこの端末内で処理されます。初回はモデル一式を読み込むため、Wi-Fi接続を推奨します。</p>
+  <div class="hidden-config" aria-hidden="true">
+    <select id="device">
+      <option value="phone-flick">スマホ：日本語フリック</option>
       <option value="phone-ja-qwerty">スマホ：ローマ字QWERTY</option>
       <option value="phone-en-qwerty">スマホ：英語QWERTY</option>
-      <option value="ipad-qwerty-landscape">iPad：フルQWERTY（横向き）</option>
-      <option value="ipad-qwerty-portrait">iPad：フルQWERTY（縦向き）</option>
-      <option value="ipad-split">iPad：分割 / フローティング</option>
-    </select></div>
+      <option value="ipad-qwerty-landscape">iPad：フルQWERTY横</option>
+      <option value="ipad-qwerty-portrait">iPad：フルQWERTY縦</option>
+      <option value="ipad-split">iPad：分割</option>
+    </select>
   </div>
-  <div class="simple-actions">
-    <button id="simpleCorner" class="secondary-action" disabled>② 範囲を指定する</button>
-    <button id="simpleAnalyze" class="primary" disabled>③ 解析スタート</button>
-    <button id="simpleStop" disabled>停止</button>
-  </div>
-  <div id="simpleProgress" class="simple-progress">まず動画ファイルを選んでください。</div>
-  <p class="simple-note">動画はこの端末内で処理され、外部へアップロードされません。</p>
 </div>
 <details class="advanced-drawer" id="advancedSettings"><summary>詳細設定・保存（必要なときだけ）</summary>
   <aside class="panel">
