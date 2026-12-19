@@ -212,7 +212,7 @@ const $=id=>document.getElementById(id);
 const video=$('video'), canvas=$('overlay'), ctx=canvas.getContext('2d'), stage=$('stage');
 let videoUrl=null, corners=null, homography=null, invHomography=null, cornerMode=false, cornerPoints=[];
 let taps=[], selectedIndex=-1, profileName='default', affine={a:1,b:0,c:0,d:0,e:1,f:0}, temperatures={coord:1,head:1}, ensembleWeights={coord:.7,head:.3}, headWeights=null, trainingHistory=[];
-let db=null, drawing=false, currentKeys=[], currentProfile=null;
+let db=null, drawing=false, currentKeys=[], currentProfile=null, temporalEnabled=true;
 const EPS=1e-7;
 const defaultCorners=[{x:.06,y:.36},{x:.94,y:.36},{x:.94,y:.96},{x:.06,y:.96}];
 function keyRows(){
@@ -310,7 +310,7 @@ function mixPrediction(tap,useTemperature){
  const rawHead=headProbabilities(f,useTemperature?temperatures.head:1);
  const head=rawHead||Array(currentKeys.length).fill(0);
  const hasHead=!!rawHead, wc=hasHead?ensembleWeights.coord:1, wh=hasHead?ensembleWeights.head:0;
- let p=coord.map((v,i)=>v*wc+head[i]*wh);if(Array.isArray(tap.temporalProb)&&tap.temporalProb.length===p.length)p=p.map((v,i)=>v*.75+tap.temporalProb[i]*.25);const sum=p.reduce((a,b)=>a+b,0)||1;p=p.map(v=>v/sum);
+ let p=coord.map((v,i)=>v*wc+head[i]*wh);if(temporalEnabled&&Array.isArray(tap.temporalProb)&&tap.temporalProb.length===p.length)p=p.map((v,i)=>v*.75+tap.temporalProb[i]*.25);const sum=p.reduce((a,b)=>a+b,0)||1;p=p.map(v=>v/sum);
  return{p,coord,head,hasHead};
 }
 function rankForTap(tap){
@@ -458,6 +458,7 @@ window.TypingVisionBridge = {
   setTemporalBatch:(list)=>{if(!Array.isArray(list))return;list.forEach((p,i)=>{if(taps[i]&&Array.isArray(p))taps[i].temporalProb=p.slice();});refreshAll();},
   getTemporalState:()=>window.__tvTemporalState||null,
   setTemporalState:(value)=>{window.__tvTemporalState=value||null;},
+  setTemporalEnabled:(value)=>{temporalEnabled=!!value;refreshAll();},
   resetAutoTaps:()=>{$('autoTapCount').textContent='0';}
 };
 window.addEventListener('tv:detected-tap',ev=>{
