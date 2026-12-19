@@ -329,6 +329,7 @@ main.app-main>details,main.app-main>section{display:none!important}
 'use strict';
 const $=id=>document.getElementById(id);
 const video=$('video'), canvas=$('overlay'), ctx=canvas.getContext('2d'), stage=$('stage');
+$('simplePreview').appendChild(stage.parentElement);
 let videoUrl=null, corners=null, homography=null, invHomography=null, cornerMode=false, cornerPoints=[];
 let taps=[], selectedIndex=-1, profileName='default', affine={a:1,b:0,c:0,d:0,e:1,f:0}, temperatures={coord:1,head:1}, ensembleWeights={coord:.7,head:.3}, headWeights=null, trainingHistory=[];
 let db=null, drawing=false, currentKeys=[], currentProfile=null, temporalEnabled=true, fusionMode='linear';
@@ -449,8 +450,75 @@ function mixPrediction(tap,useTemperature){
  return{p,coord,head,hasHead};
 }
 function rankForTap(tap){
- const r=mixPrediction(tap,true),arr=currentKeys.map((k,i)=>({char:k.c,prob:r.p[i],coordProb:r.coord[i],headProb:r.head[i]}));
- arr.sort((a,b)=>b.prob-a.prob);return{candidates:arr,streams:r};
+ const r=mixPrediction(tap,true);
+ let arr=currentKeys.map((k,i)=>({char:k.c,prob:r.p[i],coordProb:r.coord[i],headProb:r.head[i]}));
+ if($('device').value==='phone-flick'){
+  const kana={あ:['あ','い','う','え','お'],か:['か','き','く','け','こ'],さ:['さ','し','す','せ','そ'],た:['た','ち','つ','て','と'],な:['な','に','ぬ','ね','の'],は:['は','ひ','ふ','へ','ほ'],ま:['ま','み','む','め','も'],や:['や','（小）','ゆ','（小）','よ'],ら:['ら','り','る','れ','ろ'],わ:['わ','を','ん','ー','わ']};
+  const f=tap.features||{},dx=Number(f.flickDx)||0,dy=Number(f.flickDy)||0,mag=Math.hypot(dx,dy);
+  let direction=[.56,.11,.11,.11,.11]; // center,left,up,right,down
+  if(mag>.018){
+   const strength=Math.min(1,(mag-.018)/.075);
+   const dominant=Math.abs(dx)>Math.abs(dy)?(dx<0?1:3):(dy<0?2:4);
+   direction=[.16,.105,.105,.105,.105];
+   direction[dominant]=.52+.22*strength;
+   const other=dominant===1||dominant===3?2:1;
+   direction[other]+=.10*(1-strength);
+   const sum=direction.reduce((a,b)=>a+b,0);direction=direction.map(x=>x/sum);
+  }
+  const expanded=[];
+  for(const group of arr){
+   const chars=kana[group.char];
+   if(!chars){expanded.push(group);continue;}
+   chars.forEach((char,i)=>expanded.push({char,prob:group.prob*direction[i],coordProb:group.coordProb*direction[i],headProb:group.headProb*direction[i],group:group.char,direction:['中央','左','上','右','下'][i]}));
+  }
+  arr=expanded;
+ }
+ arr.sort((a,b)=>b.prob-a.prob);
+ return{candidates:arr,streams:r};
+}
+function sequenceKana(text){
+ const map={kya:'きゃ',kyu:'きゅ',kyo:'きょ',sha:'しゃ',shu:'しゅ',sho:'しょ',cha:'ちゃ',chu:'ちゅ',cho:'ちょ',shi:'し',chi:'ち',tsu:'つ',fu:'ふ',ka:'か',ki:'き',ku:'く',ke:'け',ko:'こ',sa:'さ',su:'す',se:'せ',so:'そ',ta:'た',te:'て',to:'と',na:'な',ni:'に',nu:'ぬ',ne:'ね',no:'の',ha:'は',hi:'ひ',he:'へ',ho:'ほ',ma:'ま',mi:'み',mu:'む',me:'め',mo:'も',ya:'や',yu:'ゆ',yo:'よ',ra:'ら',ri:'り',ru:'る',re:'れ',ro:'ろ',wa:'わ',wo:'を',nn:'ん',ga:'が',gi:'ぎ',gu:'ぐ',ge:'げ',go:'ご',za:'ざ',ji:'じ',zu:'ず',ze:'ぜ',zo:'ぞ',da:'だ',de:'で',do:'ど',ba:'ば',bi:'び',bu:'ぶ',be:'べ',bo:'ぼ',pa:'ぱ',pi:'ぴ',pu:'ぷ',pe:'ぺ',po:'ぽ',a:'あ',i:'い',u:'う',e:'え',o:'お'};
+ let out='',s=String(text||'').toLowerCase();
+ const keys=Object.keys(map).sort((a,b)=>b.length-a.length);
+ for(let i=0;i<s.length;){const key=keys.find(k=>s.startsWith(k,i));if(key){out+=map[key];i+=key.length;}else{out+=s[i];i++;}}
+ return out;
+}
+function sequenceRanking(){
+ let beam=[{text:'',logp:0}];
+ for(const tap of taps){
+  const candidates=rankForTap(tap).candidates.slice(0,7);
+  const expanded=[];
+  for(const prev of beam)for(const c of candidates){
+   if(!(c.prob>0))continue;
+   expanded.push({text:prev.text+c.char,logp:prev.logp+Math.log(Math.max(EPS,c.prob))});
+  }
+  const best=new Map();
+  expanded.sort((a,b)=>b.logp-a.logp).forEach(x=>{if(!best.has(x.text))best.set(x.text,x);});
+  beam=[...best.values()].sort((a,b)=>b.logp-a.logp).slice(0,100);
+ }
+ if(!beam.length)return[];
+ const top=beam.slice(0,8),max=top[0].logp,weights=top.map(x=>Math.exp(x.logp-max)),sum=weights.reduce((a,b)=>a+b,0)||1;
+ return top.map((x,i)=>({text:x.text,prob:weights[i]/sum,logp:x.logp}));
+}
+function renderSimpleResults(){
+ const host=$('simpleResults');if(!host)return;
+ if(!taps.length){host.innerHTML='<div class="result-summary">打鍵を検出できませんでした。動画を変えてもう一度試してください。</div>';return;}
+ const sequences=sequenceRanking();
+ let html='<h2>解析結果</h2><div class="result-summary">検出した打鍵：'+taps.length+'回 ／ 1回目から順番に表示しています。</div>';
+ html+='<h3>入力全体の候補（確率順）</h3>';
+ sequences.forEach((x,i)=>{
+  const display=$('language').value==='ja'&&$('device').value!=='phone-flick'?sequenceKana(x.text):x.text;
+  html+='<div class="sequence-item"><strong>'+(i+1)+'. '+escapeHtml(x.text||'（空）')+'</strong>　'+(x.prob*100).toFixed(1)+'%'+(display!==x.text?' <span class="tiny">かな：'+escapeHtml(display)+'</span>':'')+'</div>';
+ });
+ html+='<h3>1回目〜N回目の打鍵候補</h3>';
+ taps.forEach((tap,i)=>{
+  const ranked=rankForTap(tap).candidates.slice(0,5);
+  html+='<div class="tap-result"><div class="tap-result-head"><b>'+(i+1)+'回目</b><span>'+fmtTime(tap.time)+'</span></div><div class="tap-candidates">';
+  ranked.forEach((c,j)=>{html+='<span class="tap-candidate"><small>'+(j+1)+'</small><b>'+escapeHtml(c.char===' '?'␣':c.char)+'</b><small>'+(c.prob*100).toFixed(1)+'%</small></span>';});
+  html+='</div></div>';
+ });
+ html+='<p class="result-footnote">各打鍵の確率は、映像内の指先位置・動き・補助特徴から計算した候補内の相対値です。入力全体の確率は、表示した上位候補内で正規化しています。手やキーボードが隠れている場合は候補が不確かになります。</p>';
+ host.innerHTML=html;
 }
 function targetFor(char){const k=currentKeys.find(k=>k.c===char);return k?{x:k.x,y:k.y}:null;}
 function updateAffine(){
@@ -596,7 +664,19 @@ window.TypingVisionBridge = {
   getTemporalState:()=>window.__tvTemporalState||null,
   setTemporalState:(value)=>{window.__tvTemporalState=value||null;},
   setTemporalEnabled:(value)=>{temporalEnabled=!!value;refreshAll();},
-  resetAutoTaps:()=>{$('autoTapCount').textContent='0';}
+  resetAutoTaps:()=>{$('autoTapCount').textContent='0';},
+  renderResults:()=>renderSimpleResults(),
+  resetProject:()=>{
+    taps=[];selectedIndex=-1;corners=null;cornerPoints=[];cornerMode=false;
+    if(videoUrl){URL.revokeObjectURL(videoUrl);videoUrl=null;}
+    video.pause();video.removeAttribute('src');video.load();
+    $('videoFile').value='';$('simpleFileName').textContent='動画が選択されていません';
+    $('simpleVideoStatus').textContent='動画未選択';
+    $('simpleResults').hidden=true;$('simpleResults').innerHTML='';
+    $('simpleResultsButton').disabled=true;$('simpleStart').disabled=true;$('simpleReset').disabled=true;
+    $('empty').style.display='grid';$('videoStatus').textContent='動画未読込';
+    updateHomography();refreshAll();drawOverlay();
+  }
 };
 window.addEventListener('tv:detected-tap',ev=>{
   if(!video.videoWidth)return;
@@ -626,6 +706,10 @@ function openDb(){
 async function dbSave(){const d=db||await openDb();if(!d){$('privacyStatus').textContent='保存不可：IndexedDB利用不可';return;}const p=snapshotProfile();return new Promise(resolve=>{const tx=d.transaction('profiles','readwrite');tx.objectStore('profiles').put({name:profileName,data:p,updatedAt:Date.now()});tx.oncomplete=()=>{ $('privacyStatus').textContent='ローカル保存済み';resolve(true);};tx.onerror=()=>resolve(false);});}
 async function dbDelete(){const d=db||await openDb();if(!d)return;return new Promise(resolve=>{const tx=d.transaction('profiles','readwrite');tx.objectStore('profiles').delete(profileName);tx.oncomplete=()=>resolve(true);tx.onerror=()=>resolve(false);});}
 function setVideoReady(){
+  $('simpleVideoStatus').textContent='動画を読み込みました';
+  $('simpleFileName').textContent=$('videoFile').files?.[0]?.name||'動画を選択済み';
+  $('simpleReset').disabled=false;
+  window.dispatchEvent(new Event('tv:video-ready'));
  $('empty').style.display='none';$('videoStatus').textContent='動画読込済み';$('playPause').disabled=false;$('prevFrame').disabled=false;$('nextFrame').disabled=false;$('addTap').disabled=false;$('timeline').disabled=false;
  $('timeline').max=String(Math.round(video.duration*1000)||1000);setStageSize();updateTime();drawOverlay();
 }
