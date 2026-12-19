@@ -53,6 +53,7 @@ function fingertipIds() {
 }
 function emitTap(tip, features, id) {
   const t = video.currentTime || 0;
+  if (!getBridge().isInsideKeyboard(tip.x,tip.y)) return;
   if (t - state.lastTapTime < 0.22) return;
   state.lastTapTime = t;
   state.lastTip = {x:tip.x,y:tip.y,z:tip.z};
