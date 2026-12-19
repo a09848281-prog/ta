@@ -248,8 +248,8 @@ async function scanWholeVideo() {
 }
 
 function getOrt() {
-  ort.env.wasm.wasmPaths = {mjs:localPath('vendor/ort/ort-wasm-simd-threaded.jsep.mjs'),wasm:localPath('vendor/ort/ort-wasm-simd-threaded.jsep.wasm')};
-  ort.env.wasm.numThreads = Math.max(1,Math.min(2,(navigator.hardwareConcurrency||2)-1));
+  // WASM-only import; a single thread is safer on memory-constrained tablets.
+  ort.env.wasm.numThreads = 1;
   return ort;
 }
 function imageTensor(source,size,mean=[.485,.456,.406],std=[.229,.224,.225]) {
@@ -352,7 +352,7 @@ async function loadOcr() {
   state.ocr=await createWorker('eng+jpn',1,{
     workerPath:localPath('vendor/tesseract/worker.min.js'),
     langPath:localPath('lang'),
-    corePath:localPath('vendor/tesseract/tesseract-core-simd-lstm.wasm.js'),
+    corePath:localPath('vendor/tesseract/'),
     gzip:false,
     logger:m=>{if(m.status)progress('OCR: '+m.status+' '+Math.round((m.progress||0)*100)+'%');}
   });
