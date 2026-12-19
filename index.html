@@ -479,7 +479,6 @@ window.TypingVisionBridge = {
   getTemporalState:()=>window.__tvTemporalState||null,
   setTemporalState:(value)=>{window.__tvTemporalState=value||null;},
   setTemporalEnabled:(value)=>{temporalEnabled=!!value;refreshAll();},
-  setTemporalEnabled:(value)=>{temporalEnabled=!!value;refreshAll();},
   resetAutoTaps:()=>{$('autoTapCount').textContent='0';}
 };
 window.addEventListener('tv:detected-tap',ev=>{
@@ -501,7 +500,7 @@ function exportResults(){saveBlob('typing-vision-results.json',JSON.stringify(bu
 function snapshotProfile(){return{schemaVersion:'1.0.0',profileName,settings:{language:$('language').value,device:$('device').value,fps:Number($('fpsInput').value),fusionMode,temporalEnabled,modelToggles:{hand:$('toggleHand').checked,yolo:$('toggleYolo').checked,depth:$('toggleDepth').checked,ocr:$('toggleOcr').checked,audio:$('toggleAudio').checked,temporal:$('toggleTemporal').checked,language:$('toggleLanguage').checked}},corners,affine,temperatures,ensembleWeights,headWeights,trainingHistory,temporalState:window.TypingVisionBridge?.getTemporalState?.()||null,taps:taps.map(t=>({tapIndex:t.tapIndex,time:t.time,groundTruth:t.groundTruth,rawCoord:t.rawCoord,correctedCoord:t.correctedCoord,features:t.features,temporalProb:t.temporalProb}))};}
 function applyProfile(p){
  profileName=p.profileName||'imported';$('profileName').value=profileName;
- if(p.settings){$('language').value=p.settings.language||'ja';$('device').value=p.settings.device||'ipad-qwerty-landscape';$('fpsInput').value=p.settings.fps||60;fusionMode=p.settings.fusionMode||p.fusionMode||'linear';$('fusionMode').value=fusionMode;temporalEnabled=p.settings.temporalEnabled!==false;$('toggleTemporal').checked=temporalEnabled;const t=p.settings.modelToggles||{};for(const [key,id] of Object.entries({hand:'toggleHand',yolo:'toggleYolo',depth:'toggleDepth',ocr:'toggleOcr',audio:'toggleAudio',temporal:'toggleTemporal',language:'toggleLanguage'})){if(typeof t[key]==='boolean')$(id).checked=t[key];}window.dispatchEvent(new CustomEvent('tv:profile-toggles',{detail:t}));}
+ if(p.settings){$('language').value=p.settings.language||'ja';$('device').value=p.settings.device||'ipad-qwerty-landscape';$('fpsInput').value=p.settings.fps||60;fusionMode=p.settings.fusionMode||p.fusionMode||'linear';$('fusionMode').value=fusionMode;temporalEnabled=p.settings.temporalEnabled!==false;$('toggleTemporal').checked=temporalEnabled;const t=p.settings.modelToggles||{};for(const [key,id] of Object.entries({hand:'toggleHand',yolo:'toggleYolo',depth:'toggleDepth',ocr:'toggleOcr',audio:'toggleAudio',temporal:'toggleTemporal',language:'toggleLanguage'})){if(typeof t[key]==='boolean')$(id).checked=t[key];}window.dispatchEvent(new CustomEvent('tv:profile-toggles',{detail:t}));$('fusionMode').value=fusionMode;}
  corners=p.corners||null;affine=p.affine||{a:1,b:0,c:0,d:0,e:1,f:0};temperatures=p.temperatures||{coord:1,head:1};ensembleWeights=p.ensembleWeights||{coord:.7,head:.3};headWeights=p.headWeights||null;trainingHistory=p.trainingHistory||[];window.TypingVisionBridge?.setTemporalState?.(p.temporalState||null);taps=(p.taps||[]).map(t=>({...t,features:t.features||featuresFor(t.rawCoord.x,t.rawCoord.y),temporalProb:t.temporalProb}));updateHomography();updateKeys();refreshAll();drawLoss();
 }
 function openDb(){
