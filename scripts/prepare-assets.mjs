@@ -22,24 +22,18 @@ async function copySelected(source, destination, predicate) {
   }
 }
 
-// MediaPipe requires the matching .mjs + .wasm runtime pair(s).
+// MediaPipe task runtime is fully self-hosted.
 await copySelected(
   path.join(root, 'node_modules/@mediapipe/tasks-vision/wasm'),
   path.join(root, 'public/vendor/mediapipe/wasm'),
   name => name.endsWith('.wasm') || name.endsWith('.mjs')
 );
 
-// ONNX Runtime: browser build is the JSEP variant selected by the package's
-// ESM entry. Keep only its module and matching WASM binary.
-const ortSource = path.join(root, 'node_modules/onnxruntime-web/dist');
-const ortTarget = path.join(root, 'public/vendor/ort');
-await fs.mkdir(ortTarget, { recursive: true });
-for (const name of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) {
-  await fs.copyFile(path.join(ortSource, name), path.join(ortTarget, name));
-}
+// ONNX Runtime WASM-only entry is bundled by Vite and emits only its
+// required single-threaded/SIMD WASM asset. Do not duplicate it in public/.
 
-// Tesseract: the app targets modern iOS/iPadOS Safari with WebAssembly SIMD.
-// Keep only the SIMD LSTM core and its worker; do not ship six duplicate cores.
+// Tesseract: modern iPadOS Safari supports WebAssembly SIMD.
+// Keep only the SIMD LSTM core and its worker.
 const tessTarget = path.join(root, 'public/vendor/tesseract');
 await fs.mkdir(tessTarget, { recursive: true });
 await fs.copyFile(
@@ -51,4 +45,4 @@ for (const name of ['tesseract-core-simd-lstm.wasm.js', 'tesseract-core-simd-lst
   await fs.copyFile(path.join(tessCore, name), path.join(tessTarget, name));
 }
 
-console.log('Selected local runtimes copied: MediaPipe, ONNX Runtime WASM JSEP, Tesseract SIMD-LSTM.');
+console.log('Selected local runtimes copied: MediaPipe + Tesseract SIMD-LSTM; ONNX Runtime WASM bundled once by Vite.');
