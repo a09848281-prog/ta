@@ -10,7 +10,7 @@ const state = {
   lastTapTime: -1, lastTapByFinger: new Map(), lastTip: null, audioContext: null, audioSource: null,
   analyser: null, audioData: null, audioBase: 0.006, audioPeak: 0,
   depth: null, depthMap: null, yolo: null, ocr: null, temporalWeights: null,
-  temporalKeys: null, enabled: {hand:true,screen:true,depth:true,ocr:true,audio:true,temporal:true,language:true},
+  temporalKeys: null, enabled: {hand:false,screen:false,depth:false,ocr:false,audio:false,temporal:true,language:true},
   lastDepthTime: 0, lastDepthVideoTime: -1, lastYoloTime: 0, processing: false, running:false, videoFrameCallbackId:null, ocrBusy:false, lastOcrVideoTime:-1
 };
 const statusNames = ['layer1','layer2','layer3','layer4','layer5','layer6','layer7'];
@@ -455,7 +455,7 @@ function ngramScore(input,word) {
 function languageSuggestions() {
   const bridge=getBridge(),taps=bridge.getTaps();
   const input=taps.map(t=>t.groundTruth||t.candidates?.[0]?.char||'').join('').toLowerCase();
-  if(!input){$('ngramOutput').textContent='入力候補がありません。打鍵候補または正解ラベルを記録してください。';return;}
+  if(!state.enabled.language){$('ngramOutput').textContent='文脈候補はOFFです。設定をONにしてください。';return;}\n  if(!input){$('ngramOutput').textContent='入力候補がありません。打鍵候補または正解ラベルを記録してください。';return;}
   const isJapanese=$('language').value==='ja';
   if(isJapanese){
     const kana=romajiToKana(input);
@@ -519,7 +519,41 @@ async function initializeAll() {
   progress('基本モデルを準備しました。自動解析ボタンで動画内の指先軌跡を追跡します。');
 }
 function bind() {
-  $('initAi').addEventListener('click',()=>initializeAll().catch(e=>{progress(e.message);status('layer2','初期化失敗','warn');}));
+  $('initAi').addEventListener('click',()=>initializeAll().then(()=>{$('toggleHand').checked=true;state.enabled.hand=true;}).catch(e=>{progress(e.message);status('layer2','初期化失敗','warn');}));
+  $('toggleHand').addEventListener('change',e=>{
+    state.enabled.hand=e.target.checked;
+    if(state.enabled.hand){initHand().catch(err=>{e.target.checked=false;state.enabled.hand=false;progress(err.message);});}
+    else{stopAuto();state.hand?.close?.();state.hand=null;state.previous.clear();state.lastTapByFinger.clear();status('layer2','手追跡停止','idle');}
+  });
+  $('toggleYolo').addEventListener('change',e=>{
+    state.enabled.screen=e.target.checked;
+    if(state.enabled.screen)loadYolo().catch(err=>{e.target.checked=false;state.enabled.screen=false;progress(err.message);});
+    else{state.yolo?.release?.();state.yolo=null;status('layer1','YOLO未ロード','idle');}
+  });
+  $('toggleDepth').addEventListener('change',e=>{
+    state.enabled.depth=e.target.checked;
+    if(state.enabled.depth)loadDepthModel().catch(err=>{e.target.checked=false;state.enabled.depth=false;progress(err.message);});
+    else{state.depth?.release?.();state.depth=null;state.depthMap=null;status('layer3','Depth未ロード','idle');}
+  });
+  $('toggleOcr').addEventListener('change',e=>{
+    state.enabled.ocr=e.target.checked;
+    if(state.enabled.ocr)loadOcr().catch(err=>{e.target.checked=false;state.enabled.ocr=false;progress(err.message);});
+    else{state.ocr?.terminate?.().catch(()=>{});state.ocr=null;status('layer4','OCR未ロード','idle');}
+  });
+  $('toggleAudio').addEventListener('change',e=>{
+    state.enabled.audio=e.target.checked;
+    if(state.enabled.audio)startAudio().catch(err=>{e.target.checked=false;state.enabled.audio=false;progress(err.message);});
+    else stopAudio();
+  });
+  $('toggleTemporal').addEventListener('change',e=>{
+    state.enabled.temporal=e.target.checked;
+    getBridge().setTemporalEnabled(state.enabled.temporal);
+  });
+  $('toggleLanguage').addEventListener('change',e=>{
+    state.enabled.language=e.target.checked;
+    status('layer7',state.enabled.language?'ローカル候補ON':'文脈候補OFF',state.enabled.language?'ok':'idle');
+    if(state.enabled.language)languageSuggestions();
+  });
   $('startAi').addEventListener('click',()=>startAuto().catch(e=>progress(e.message)));
   $('stopAi').addEventListener('click',stopAuto);
   $('scanVideo').addEventListener('click',()=>{state.scanRunning=true;scanWholeVideo().catch(e=>{state.scanRunning=false;progress('全動画走査エラー: '+e.message);});});
@@ -532,11 +566,11 @@ function bind() {
   $('stopAudio').addEventListener('click',stopAudio);
   $('trainTemporal').addEventListener('click',()=>{try{trainTemporal();}catch(e){progress(e.message);}});
   $('ngramRun').addEventListener('click',languageSuggestions);
-  $('customDepth').addEventListener('change',e=>{const f=e.target.files?.[0];if(f){state.depth=null;loadDepthModel(f).then(()=>inferDepth(video)).catch(err=>progress(err.message));}});
+  $('customDepth').addEventListener('change',e=>{const f=e.target.files?.[0];if(f){state.depth?.release?.();state.depth=null;loadDepthModel(f).then(()=>{state.enabled.depth=true;$('toggleDepth').checked=true;return inferDepth(video);}).catch(err=>progress(err.message));}});
   $('customYolo').addEventListener('change',e=>{
     const f=e.target.files?.[0];if(!f)return;
     const url=URL.createObjectURL(f);
-    getOrt().InferenceSession.create(url,{executionProviders:['wasm']}).then(s=>{state.yolo=s;status('layer1','カスタムONNXモデル読込済み','ok');progress('カスタムモデルを読み込みました。モデル出力はYOLOv8形式を想定します。');}).catch(err=>progress('ONNX: '+err.message));
+    getOrt().InferenceSession.create(url,{executionProviders:['wasm']}).then(s=>{state.yolo=s;state.enabled.screen=true;$('toggleYolo').checked=true;status('layer1','カスタムONNXモデル読込済み','ok');progress('カスタムモデルを読み込みました。モデル出力はYOLOv8形式を想定します。');}).catch(err=>progress('ONNX: '+err.message));
   });
   video.addEventListener('pause',()=>{ if(state.timer){clearInterval(state.timer);state.timer=null;} state.videoFrameCallbackId=null; });
   video.addEventListener('play',()=>{ if(state.running) schedulePlaybackFrames(); });
