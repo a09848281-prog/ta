@@ -168,6 +168,8 @@ input[type=checkbox]{accent-color:#38bdf8}
       <div class="divider"></div>
       <div class="tiny" style="font-weight:700;margin-bottom:6px">モデル管理（不要なモデルはOFFにしてメモリを節約）</div>
       <div class="field"><label for="fusionMode">確率融合方式</label><select id="fusionMode"><option value="linear">線形確率プール</option><option value="log">対数確率プール</option></select></div>
+      <div class="field"><label for="coordWeight">座標モデルの融合比率：<span id="coordWeightLabel">70%</span></label><input id="coordWeight" type="range" min="0" max="100" value="70"></div>
+      <div class="tiny">分類ヘッドの重みは残りの割合に自動調整します。</div>
       <div class="row" style="gap:12px;flex-wrap:wrap">
         <label><input id="toggleHand" type="checkbox"> 手指追跡</label>
         <label><input id="toggleYolo" type="checkbox"> YOLO</label>
@@ -500,7 +502,7 @@ function exportResults(){saveBlob('typing-vision-results.json',JSON.stringify(bu
 function snapshotProfile(){return{schemaVersion:'1.0.0',profileName,settings:{language:$('language').value,device:$('device').value,fps:Number($('fpsInput').value),fusionMode,temporalEnabled,modelToggles:{hand:$('toggleHand').checked,yolo:$('toggleYolo').checked,depth:$('toggleDepth').checked,ocr:$('toggleOcr').checked,audio:$('toggleAudio').checked,temporal:$('toggleTemporal').checked,language:$('toggleLanguage').checked}},corners,affine,temperatures,ensembleWeights,headWeights,trainingHistory,temporalState:window.TypingVisionBridge?.getTemporalState?.()||null,taps:taps.map(t=>({tapIndex:t.tapIndex,time:t.time,groundTruth:t.groundTruth,rawCoord:t.rawCoord,correctedCoord:t.correctedCoord,features:t.features,temporalProb:t.temporalProb}))};}
 function applyProfile(p){
  profileName=p.profileName||'imported';$('profileName').value=profileName;
- if(p.settings){$('language').value=p.settings.language||'ja';$('device').value=p.settings.device||'ipad-qwerty-landscape';$('fpsInput').value=p.settings.fps||60;fusionMode=p.settings.fusionMode||p.fusionMode||'linear';$('fusionMode').value=fusionMode;temporalEnabled=p.settings.temporalEnabled!==false;$('toggleTemporal').checked=temporalEnabled;const t=p.settings.modelToggles||{};for(const [key,id] of Object.entries({hand:'toggleHand',yolo:'toggleYolo',depth:'toggleDepth',ocr:'toggleOcr',audio:'toggleAudio',temporal:'toggleTemporal',language:'toggleLanguage'})){if(typeof t[key]==='boolean')$(id).checked=t[key];}window.dispatchEvent(new CustomEvent('tv:profile-toggles',{detail:t}));$('fusionMode').value=fusionMode;}
+ if(p.settings){$('language').value=p.settings.language||'ja';$('device').value=p.settings.device||'ipad-qwerty-landscape';$('fpsInput').value=p.settings.fps||60;fusionMode=p.settings.fusionMode||p.fusionMode||'linear';$('fusionMode').value=fusionMode;if(p.ensembleWeights){ensembleWeights={coord:Number(p.ensembleWeights.coord)||0,head:Number(p.ensembleWeights.head)||0};const total=ensembleWeights.coord+ensembleWeights.head||1;ensembleWeights.coord/=total;ensembleWeights.head/=total;}$('coordWeight').value=String(Math.round(ensembleWeights.coord*100));$('coordWeightLabel').textContent=Math.round(ensembleWeights.coord*100)+'%';temporalEnabled=p.settings.temporalEnabled!==false;$('toggleTemporal').checked=temporalEnabled;const t=p.settings.modelToggles||{};for(const [key,id] of Object.entries({hand:'toggleHand',yolo:'toggleYolo',depth:'toggleDepth',ocr:'toggleOcr',audio:'toggleAudio',temporal:'toggleTemporal',language:'toggleLanguage'})){if(typeof t[key]==='boolean')$(id).checked=t[key];}window.dispatchEvent(new CustomEvent('tv:profile-toggles',{detail:t}));$('fusionMode').value=fusionMode;}
  corners=p.corners||null;affine=p.affine||{a:1,b:0,c:0,d:0,e:1,f:0};temperatures=p.temperatures||{coord:1,head:1};ensembleWeights=p.ensembleWeights||{coord:.7,head:.3};headWeights=p.headWeights||null;trainingHistory=p.trainingHistory||[];window.TypingVisionBridge?.setTemporalState?.(p.temporalState||null);taps=(p.taps||[]).map(t=>({...t,features:t.features||featuresFor(t.rawCoord.x,t.rawCoord.y),temporalProb:t.temporalProb}));updateHomography();updateKeys();refreshAll();drawLoss();
 }
 function openDb(){
@@ -537,6 +539,7 @@ $('clearProfile').addEventListener('click',async()=>{if(!confirm('このプロ�
 ['scaleX','scaleY','offsetX','offsetY'].forEach(id=>$(id).addEventListener('input',()=>{drawOverlay();refreshAll();}));
 $('fpsInput').addEventListener('input',updateFPS);
 window.addEventListener('resize',()=>{if(video.videoWidth)setStageSize();else drawOverlay();});
+$('coordWeight').addEventListener('input',e=>{const x=Math.max(0,Math.min(100,Number(e.target.value)))/100;ensembleWeights={coord:x,head:1-x};$('coordWeightLabel').textContent=Math.round(x*100)+'%';refreshAll();});
 updateHomography();updateKeys();updateFPS();drawReliability();drawLoss();openDb().then(()=>{$('privacyStatus').textContent='端末内処理モード · 外部送信なし';});
 })();
 </script>
