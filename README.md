@@ -10,7 +10,7 @@ GitHub Actionsはビルド時にモデルとランタイムをダウンロード
 - YOLOv8n-seg ONNX: COCO事前学習済みの汎用インスタンスセグメンテーション（AGPL-3.0由来の重み）
 - Depth Anything V2 Small quantized ONNX: 相対深度推定（Smallモデル Apache-2.0）
 - Tesseract.js SIMD-LSTM core + eng / jpn traineddata: OCR（WebAssembly SIMD対応ブラウザ向け）
-- ONNX Runtime Web: GitHub Pages上に同梱したWASM JSEPランタイムで推論（iPad Safari向けにWASM優先）
+- ONNX Runtime Web: WASM専用エントリーポイントでCPU推論。ONNXモデルはgzip圧縮して配信し、推論時にブラウザ内で展開
 - Browser audio onset analysis: Web Audio APIによる局所的な打鍵音アタック検出
 - Temporal calibration head + local character N-gram: 正解ラベルを使ったローカル適応
 
@@ -62,3 +62,8 @@ The GitHub Actions workflow pins the YOLO model to commit `373a78d20b7065044849f
 - Pagesの `dist` 全体は100MiB未満をビルド条件にしています。モデルだけでなくWASM・OCR辞書・JSも容量に含めます。
 - ONNX RuntimeはJSEP WASMの必要ファイルだけを配置します。TesseractはSIMD-LSTM coreに絞り、重複するcoreバリエーションを配信しません。
 - SIMDに対応しない古いブラウザではOCR coreが起動しない場合があります。その場合はOCRを使わず、他の解析機能を利用してください。
+
+
+## 公開サイズの検証
+
+最終ビルドでは `dist` の実測が約96MiB（100MiB未満）となり、GitHub Actionsのサイズ検査を通過しました。YOLO / Depth ONNXは元ファイルのSHA-256検査後にgzip圧縮して配信し、推論開始時に同じブラウザ内で展開します。ユーザー動画や推論結果は送信しません。
