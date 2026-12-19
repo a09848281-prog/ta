@@ -127,28 +127,30 @@ async function processFrame(mediaTime=null) {
     state.processing = false;
   }
 }
+function schedulePlaybackFrames() {
+  if(!state.running || video.paused) return;
+  if(typeof video.requestVideoFrameCallback==='function') {
+    state.videoFrameCallbackId=video.requestVideoFrameCallback(onVideoFrame);
+  } else if(!state.timer) {
+    const fps=Math.min(24,(navigator.hardwareConcurrency||4)<=4?12:20);
+    state.timer=setInterval(()=>processFrame().catch(()=>{}),Math.round(1000/fps));
+  }
+}
+function onVideoFrame(now,metadata) {
+  state.videoFrameCallbackId=null;
+  if(!state.running) return;
+  processFrame(metadata?.mediaTime).catch(()=>{});
+  schedulePlaybackFrames();
+}
 async function startAuto() {
   await initHand();
-  if (!video || !video.src) throw new Error('先に動画ファイルを読み込んでください。');
-  if (video.paused) await video.play();
+  if(!video || !video.src) throw new Error('先に動画ファイルを読み込んでください。');
   stopAuto();
-  state.running = true;
-  state.lastFrame = -1;
-  const onFrame = (now, metadata) => {
-    if (!state.running) return;
-    processFrame(metadata?.mediaTime).catch?.(()=>{});
-    if (state.running && typeof video.requestVideoFrameCallback === 'function') {
-      state.videoFrameCallbackId = video.requestVideoFrameCallback(onFrame);
-    }
-  };
-  if (typeof video.requestVideoFrameCallback === 'function') {
-    state.videoFrameCallbackId = video.requestVideoFrameCallback(onFrame);
-    progress('自動追跡中 · 録画フレーム同期 · 動画は端末内で処理');
-  } else {
-    const fps = Math.min(24, (navigator.hardwareConcurrency || 4) <= 4 ? 12 : 20);
-    state.timer = setInterval(() => processFrame().catch(()=>{}), Math.round(1000/fps));
-    progress('自動追跡中 · 最大 ' + fps + ' FPS · 動画は端末内で処理');
-  }
+  state.running=true;
+  state.lastFrame=-1;
+  if(video.paused) await video.play();
+  schedulePlaybackFrames();
+  progress('自動追跡中 · 録画フレーム同期 · 動画は端末内で処理');
 }
 function stopAuto() {
   state.running = false;
@@ -187,6 +189,8 @@ async function scanWholeVideo() {
   state.previous.clear();
   state.lastTapByFinger.clear();
   state.lastFrame=-1;
+  state.lastTimestamp=0;
+  state.lastDepthVideoTime=-1;
   getBridge().resetAutoTaps();
   progress('全動画のフレーム走査を開始します。');
   try {
@@ -195,7 +199,7 @@ async function scanWholeVideo() {
       if(!state.scanRunning)break;
       const t=Math.min(video.duration, i/fps);
       await seekToVideoTime(t);
-      const timestamp=Math.max(performance.now(),state.lastTimestamp+1);
+      const timestamp=Math.max(t*1000,state.lastTimestamp+1);
       const result=state.hand.detectForVideo(video,timestamp);
       state.lastTimestamp=timestamp;
       state.lastFrame=t;
@@ -534,7 +538,8 @@ function bind() {
     const url=URL.createObjectURL(f);
     getOrt().InferenceSession.create(url,{executionProviders:['wasm']}).then(s=>{state.yolo=s;status('layer1','カスタムONNXモデル読込済み','ok');progress('カスタムモデルを読み込みました。モデル出力はYOLOv8形式を想定します。');}).catch(err=>progress('ONNX: '+err.message));
   });
-  video.addEventListener('pause',()=>{ /* automatic analysis remains armed but idle */ });
+  video.addEventListener('pause',()=>{ if(state.timer){clearInterval(state.timer);state.timer=null;} state.videoFrameCallbackId=null; });
+  video.addEventListener('play',()=>{ if(state.running) schedulePlaybackFrames(); });
   video.addEventListener('ended',stopAuto);
   window.addEventListener('tv:audio-peak',e=>{
     state.audioPeak=e.detail.score;
