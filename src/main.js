@@ -275,7 +275,7 @@ async function scanWholeVideo() {
     const total=Math.max(1,Math.ceil(duration*fps));
     await seekToVideoTime(0);
     state.lastFrame=-1;
-    progress('全フレームを細かく確認しています。動画の長さに応じて時間がかかります。');
+    progress('60fps間隔で動画を細かく確認しています。長い動画ほど時間がかかります。');
     for(let i=0;i<total;i++){
       if(!state.scanRunning)break;
       const target=Math.min(duration,i/fps);
