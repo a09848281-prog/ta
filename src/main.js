@@ -243,10 +243,8 @@ async function scanWholeVideo() {
   getBridge().clearTaps?.();
   getBridge().resetAutoTaps();
 
-  // Choose a sensible keyboard layout from the recording orientation.
+  // Choose a keyboard layout from the detected screen shape, not a manual setting.
   const portrait=video.videoHeight>video.videoWidth*1.08;
-  $('device').value=portrait?'phone-flick':'ipad-qwerty-landscape';
-  $('device').dispatchEvent(new Event('change'));
   $('simpleStart').disabled=true;
   $('simpleReset').disabled=false;
   $('simpleResultsButton').disabled=true;
@@ -261,7 +259,16 @@ async function scanWholeVideo() {
   if(!getBridge().hasCorners()){
     try{detectQuadrilateral();}catch(error){getBridge().setCorners(defaultQuad);}
   }
-  if(!getBridge().hasCorners())getBridge().setCorners(defaultQuad);
+  const autoQuad=getBridge().getCorners?.()||defaultQuad;
+  const screenW=Math.hypot((autoQuad[1].x-autoQuad[0].x)*video.videoWidth,(autoQuad[1].y-autoQuad[0].y)*video.videoHeight);
+  const screenH=Math.hypot((autoQuad[3].x-autoQuad[0].x)*video.videoWidth,(autoQuad[3].y-autoQuad[0].y)*video.videoHeight);
+  const screenAspect=screenW/Math.max(1,screenH);
+  const detectedRegion=getBridge().hasCorners();
+  const autoDevice=detectedRegion
+    ? (screenAspect<.72?'phone-flick':screenAspect>1.22?'ipad-qwerty-landscape':'ipad-qwerty-portrait')
+    : (portrait?'phone-flick':'ipad-qwerty-landscape');
+  $('device').value=autoDevice;
+  $('device').dispatchEvent(new Event('change'));
 
   // The model assets are already on-device. Create only one heavy ONNX session at a time.
   if(state.yolo){try{state.yolo.release();}catch{}state.yolo=null;}
@@ -274,6 +281,10 @@ async function scanWholeVideo() {
   state.lastTapByFinger.clear();
   const duration=video.duration;
   await seekToVideoTime(0);
+  let playbackForScan=true;
+  if(video.paused||video.ended){
+    try{await video.play();}catch(error){playbackForScan=false;console.warn('playback scan unavailable, using accurate seek fallback',error);}
+  }
   state.lastDepthVideoTime=-1;
   state.lastOcrVideoTime=-1;
   progress('解析中です。映像をゆっくり全フレーム走査しています。');
@@ -300,7 +311,7 @@ async function scanWholeVideo() {
   };
 
   try{
-    if(typeof video.requestVideoFrameCallback==='function'){
+    if(typeof video.requestVideoFrameCallback==='function'&&playbackForScan){
       await new Promise((resolve,reject)=>{
         let finished=false;
         const finish=(error=null)=>{
