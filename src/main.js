@@ -3,12 +3,12 @@ const BASE = import.meta.env.BASE_URL || '/ta/';
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const state = {
-  hand: null, timer: null, lastFrame: -1, lastTimestamp: 0, previous: new Map(),
+  hand: null, timer: null, lastFrame: -1, lastTimestamp: 0, previous: new Map(), pendingFlicks:new Map(),
   lastTapTime: -1, lastTapByFinger: new Map(), lastTip: null, audioContext: null, audioSource: null,
   analyser: null, audioData: null, audioSpectrum: null, previousSpectrum: null, audioBase: 0.006, audioFluxBase: 0.004, audioPeak: 0, audioOnsets: [], lastAudioOnsetTime: -1, visualCanvas: null, visualContext: null, ocrChangeScore: 0, lastOcrText: '',
   depth: null, depthMap: null, yolo: null, ocr: null, temporalWeights: null,
   temporalKeys: null, enabled: {hand:false,screen:false,depth:false,ocr:false,audio:false,temporal:true,language:true},
-  lastDepthTime: 0, lastDepthVideoTime: -1, lastYoloTime: 0, processing: false, running:false, videoFrameCallbackId:null, ocrBusy:false, lastOcrVideoTime:-1
+  lastDepthTime: 0, lastDepthVideoTime: -1, lastYoloTime: 0, processing: false, running:false, scanRunning:false, videoFrameCallbackId:null, ocrBusy:false, lastOcrVideoTime:-1, modelsReady:false, framesScanned:0, analysisComplete:false, analysisError:null
 };
 const statusNames = ['layer1','layer2','layer3','layer4','layer5','layer6','layer7'];
 function status(id, text, kind='idle') {
@@ -54,13 +54,15 @@ function emitTap(tip, features, id) {
   const t = video.currentTime || 0;
   if (!getBridge().isInsideKeyboard(tip.x,tip.y)) return;
   const previousTap = state.lastTapByFinger.get(id) ?? -Infinity;
-  if (t - previousTap < 0.085) return;
+  if (t - previousTap < 0.11) return;
   state.lastTapByFinger.set(id,t);
   state.lastTapTime = t;
   state.lastTip = {x:tip.x,y:tip.y,z:tip.z};
   window.dispatchEvent(new CustomEvent('tv:detected-tap', {
     detail: {x:tip.x,y:tip.y,time:t,source:'MediaPipe',features:{...features,fingerKey:id}}
   }));
+  const taps=getBridge().getTaps();
+  state.pendingFlicks.set(id,{index:taps.length-1,time:t,origin:{x:tip.x,y:tip.y},bestMagnitude:0});
   $('autoTapCount').textContent = String(Number($('autoTapCount').textContent || 0) + 1);
 }
 function sampleVisualPatch(tip) {
@@ -99,6 +101,19 @@ function sampleHands(result, timestampMs) {
       const key = handIndex + ':' + tipIndex;
       active.add(key);
       const patch = sampleVisualPatch(tip);
+      const pending=state.pendingFlicks.get(key);
+      if(pending){
+        const elapsed=(video.currentTime||0)-pending.time;
+        if(elapsed>.32){state.pendingFlicks.delete(key);}
+        else{
+          const vector=getBridge().mapVector?.(pending.origin.x,pending.origin.y,tip.x-pending.origin.x,tip.y-pending.origin.y)||{x:tip.x-pending.origin.x,y:tip.y-pending.origin.y};
+          const magnitude=Math.hypot(vector.x,vector.y);
+          if(magnitude>pending.bestMagnitude+.003 && magnitude>.012){
+            pending.bestMagnitude=magnitude;
+            getBridge().setTapFeatures(pending.index,{flickDx:vector.x,flickDy:vector.y,flickMagnitude:magnitude,flickResolved:true});
+          }
+        }
+      }
       const prev = state.previous.get(key);
       if (prev) {
         const dt = Math.max(0.001, (timestampMs - prev.t) / 1000);
@@ -204,54 +219,153 @@ async function seekToVideoTime(target) {
   });
 }
 async function scanWholeVideo() {
-  if(!video.src||!Number.isFinite(video.duration))throw new Error('先に動画を読み込んでください。');
-  if(!getBridge().hasCorners())throw new Error('全動画走査の前に、キーボードの4隅を指定してください。');
+  if(!video.src||!Number.isFinite(video.duration))throw new Error('動画を先にアップロードしてください。');
+  if(!state.modelsReady)throw new Error('AIモデルの準備がまだ終わっていません。');
   await initHand();
   stopAuto();
-  const button=$('scanVideo');
-  const oldTime=video.currentTime;
-  const fps=Math.max(5,Math.min(60,Number($('scanFps').value)||15));
-  const total=Math.max(1,Math.ceil(video.duration*fps));
-  const oldText=button.textContent;
-  button.disabled=true;
-  $('simpleAnalyze').disabled=true;$('simpleStop').disabled=false;
+  state.scanRunning=true;
+  state.analysisComplete=false;
+  state.analysisError=null;
+  state.framesScanned=0;
   state.previous.clear();
+  state.pendingFlicks.clear();
   state.lastTapByFinger.clear();
   state.lastFrame=-1;
   state.lastTimestamp=0;
   state.lastDepthVideoTime=-1;
   getBridge().resetAutoTaps();
-  progress('全動画のフレーム走査を開始します。');
-  try {
-    video.pause();
-    for(let i=0;i<total;i++){
-      if(!state.scanRunning)break;
-      const t=Math.min(video.duration, i/fps);
-      await seekToVideoTime(t);
-      const timestamp=Math.max(t*1000,state.lastTimestamp+1);
-      const result=state.hand.detectForVideo(video,timestamp);
-      state.lastTimestamp=timestamp;
-      state.lastFrame=t;
-      sampleHands(result,timestamp);
-      if(state.enabled.ocr && state.ocr && i>0 && i%(fps*2)===0){await runOcr().catch(()=>{});}
-      if(state.depth && (i===0 || t-state.lastDepthVideoTime>=1.0)){
-        state.lastDepthVideoTime=t;
-        await inferDepth(video).catch(e=>{status('layer3','Depth推論失敗','warn');console.warn(e);});
-      }
-      if(i%Math.max(1,Math.round(fps/2))===0){
-        progress('動画走査中 · '+(i+1)+' / '+total+' フレーム · '+Math.round((i+1)/total*100)+'%');
-        await new Promise(resolve=>setTimeout(resolve,0));
+
+  // Choose a sensible keyboard layout from the recording orientation.
+  const portrait=video.videoHeight>video.videoWidth*1.08;
+  $('device').value=portrait?'phone-flick':'ipad-qwerty-landscape';
+  $('device').dispatchEvent(new Event('change'));
+  $('simpleStart').disabled=true;
+  $('simpleReset').disabled=false;
+  $('simpleResultsButton').disabled=true;
+  $('simpleResults').hidden=true;
+  progress('映像を確認し、キーボード領域を自動推定しています…');
+
+  const defaultQuad=[{x:.06,y:.36},{x:.94,y:.36},{x:.94,y:.96},{x:.06,y:.96}];
+  // Try the whole-device outline first. If it is ambiguous, use the lower screen region.
+  if(portrait){
+    try{await detectDeviceBox();}catch(error){console.warn('端末外形の自動検出をスキップ:',error.message);}
+  }
+  if(!getBridge().hasCorners()){
+    try{detectQuadrilateral();}catch(error){getBridge().setCorners(defaultQuad);}
+  }
+  if(!getBridge().hasCorners())getBridge().setCorners(defaultQuad);
+
+  // The model assets are already on-device. Create only one heavy ONNX session at a time.
+  if(state.yolo){try{state.yolo.release();}catch{}state.yolo=null;}
+  if(state.enabled.depth){
+    try{await loadDepthModel();}catch(error){status('layer3','深度モデル利用不可','warn');console.warn(error);}
+  }
+  if(state.enabled.audio){
+    try{await startAudio();}catch(error){status('layer5','音声なし / 利用不可','warn');}
+  }
+  state.previous.clear();
+  state.pendingFlicks.clear();
+  state.lastTapByFinger.clear();
+  video.pause();
+  video.currentTime=0;
+  const oldRate=video.playbackRate||1;
+  video.playbackRate=.25;
+  const duration=video.duration;
+  state.lastDepthVideoTime=-1;
+  state.lastOcrVideoTime=-1;
+  progress('解析中です。映像をゆっくり全フレーム走査しています。');
+
+  const updateStatus=()=>{
+    const pct=duration>0?Math.min(100,Math.round(video.currentTime/duration*100)):0;
+    progress('動画を解析中… '+pct+'% ／ '+state.framesScanned.toLocaleString()+' フレーム ／ '+$('autoTapCount').textContent+' 打鍵候補');
+  };
+
+  const processOneFrame=(mediaTime)=>{
+    if(!state.hand||!Number.isFinite(mediaTime))return;
+    const stamp=Math.max(mediaTime*1000,state.lastTimestamp+0.01);
+    const result=state.hand.detectForVideo(video,stamp);
+    state.lastTimestamp=stamp;
+    state.lastFrame=mediaTime;
+    sampleHands(result,stamp);
+    state.framesScanned++;
+  };
+
+  const pauseForModel=async(fn)=>{
+    const wasPlaying=!video.paused;
+    if(wasPlaying)video.pause();
+    try{await fn();}finally{if(state.scanRunning&&wasPlaying)await video.play().catch(()=>{});}
+  };
+
+  try{
+    if(typeof video.requestVideoFrameCallback==='function'){
+      await new Promise((resolve,reject)=>{
+        let finished=false;
+        const finish=(error=null)=>{
+          if(finished)return;
+          finished=true;
+          video.removeEventListener('ended',onEnded);
+          if(error)reject(error);else resolve();
+        };
+        const onEnded=()=>finish();
+        video.addEventListener('ended',onEnded,{once:true});
+        const onFrame=async(now,metadata)=>{
+          if(finished)return;
+          if(!state.scanRunning){finish();return;}
+          try{
+            const mediaTime=Number(metadata?.mediaTime??video.currentTime);
+            if(mediaTime>state.lastFrame+.0005){
+              processOneFrame(mediaTime);
+              if(state.depth && mediaTime-state.lastDepthVideoTime>=1.5){
+                state.lastDepthVideoTime=mediaTime;
+                await pauseForModel(()=>inferDepth(video));
+              }
+              if(state.ocr && mediaTime-state.lastOcrVideoTime>=4.0){
+                state.lastOcrVideoTime=mediaTime;
+                await pauseForModel(()=>runOcr());
+              }
+              if(state.framesScanned%10===0)updateStatus();
+            }
+            if(mediaTime>=duration-.025||video.ended){finish();return;}
+            if(state.scanRunning)state.videoFrameCallbackId=video.requestVideoFrameCallback(onFrame);
+            else finish();
+          }catch(error){finish(error);}
+        };
+        state.videoFrameCallbackId=video.requestVideoFrameCallback(onFrame);
+        video.play().catch(finish);
+      });
+    }else{
+      // Compatibility fallback: seek each target timestamp rather than relying on playback sampling.
+      const fps=30,total=Math.max(1,Math.ceil(duration*fps));
+      for(let i=0;i<total&&state.scanRunning;i++){
+        const t=Math.min(duration,i/fps);
+        await seekToVideoTime(t);
+        processOneFrame(t);
+        if(state.depth&&t-state.lastDepthVideoTime>=1.5){state.lastDepthVideoTime=t;await inferDepth(video).catch(()=>{});}
+        if(i%10===0){updateStatus();await new Promise(resolve=>setTimeout(resolve,0));}
       }
     }
-    progress('フレーム走査完了 · '+$('autoTapCount').textContent+' 打鍵候補 · '+fps+' FPS設定');
-  } finally {
+    state.analysisComplete=true;
+    video.pause();
+    progress('解析完了。 '+$('autoTapCount').textContent+' 回の打鍵候補を検出しました。「結果」を押してください。');
+    getBridge().renderResults();
+    $('simpleResultsButton').disabled=false;
+    status('layer2','動画解析完了','ok');
+  }catch(error){
+    state.analysisError=error.message;
+    progress('解析を完了できませんでした: '+error.message);
+    console.error(error);
+  }finally{
     state.scanRunning=false;
-    button.disabled=false;
-    $('simpleAnalyze').disabled=!video.videoWidth;$('simpleStop').disabled=true;
-    button.textContent=oldText;
-    await seekToVideoTime(oldTime).catch(()=>{});
+    if(state.videoFrameCallbackId!==null&&typeof video.cancelVideoFrameCallback==='function'){
+      try{video.cancelVideoFrameCallback(state.videoFrameCallbackId);}catch{}
+    }
+    state.videoFrameCallbackId=null;
+    video.pause();
+    video.playbackRate=oldRate;
     state.previous.clear();
+    state.pendingFlicks.clear();
     state.lastFrame=-1;
+    $('simpleStart').disabled=!state.modelsReady||!video.src;
   }
 }
 
@@ -298,7 +412,7 @@ function imageTensor(source,size,mean=[.485,.456,.406],std=[.229,.224,.225]) {
     data[size*size+i]=(im[i*4+1]/255-mean[1])/std[1];
     data[2*size*size+i]=(im[i*4+2]/255-mean[2])/std[2];
   }
-  return new ort.Tensor('float32',data,[1,3,size,size]);
+  return new state.ort.Tensor('float32',data,[1,3,size,size]);
 }
 async function loadCompressedModel(path) {
   if (!('DecompressionStream' in window)) {
@@ -349,7 +463,7 @@ function imageTensorRect(source,width,height,mean=[0,0,0],std=[1,1,1]) {
     data[area+i]=(im[i*4+1]/255-mean[1])/std[1];
     data[2*area+i]=(im[i*4+2]/255-mean[2])/std[2];
   }
-  return new ort.Tensor('float32',data,[1,3,height,width]);
+  return new state.ort.Tensor('float32',data,[1,3,height,width]);
 }
 
 async function loadYolo() {
@@ -593,34 +707,96 @@ async function initializeAll() {
   progress('基本モデルを準備しました。自動解析ボタンで動画内の指先軌跡を追跡します。');
 }
 
+const MODEL_ASSETS=[
+  'models/hand_landmarker.task',
+  'models/yolov8n-seg.onnx.gz',
+  'models/depth-anything-v2-small-quantized.onnx.gz',
+  'lang/eng.traineddata','lang/jpn.traineddata',
+  'vendor/mediapipe/wasm/vision_wasm_internal.js',
+  'vendor/mediapipe/wasm/vision_wasm_internal.wasm',
+  'vendor/tesseract/worker.min.js',
+  'vendor/tesseract/tesseract-core-simd-lstm.wasm.js',
+  'vendor/tesseract/tesseract-core-simd-lstm.wasm'
+];
 async function registerLocalCache() {
-  if(!('serviceWorker' in navigator)){
-    $('modelCacheStatus').textContent='このブラウザはオフラインキャッシュ非対応';
-    return;
-  }
+  const total=MODEL_ASSETS.length;
   try{
-    await navigator.serviceWorker.register(localPath('sw.js'),{scope:BASE});
-    await navigator.serviceWorker.ready;
-    $('modelCacheStatus').textContent='モデル / WASMは必要時に端末内キャッシュ';
+    if('serviceWorker' in navigator){
+      await navigator.serviceWorker.register(localPath('sw.js'),{scope:BASE});
+      await navigator.serviceWorker.ready;
+    }
+    const cache=('caches' in window)?await caches.open('tv-static-v2'):null;
+    for(let i=0;i<MODEL_ASSETS.length;i++){
+      const path=MODEL_ASSETS[i],url=localPath(path);
+      let cached=cache?await cache.match(url):null;
+      if(!cached){
+        progress('AIモデルをダウンロード中… '+(i+1)+' / '+total+'\n'+path);
+        const response=await fetch(url,{credentials:'same-origin'});
+        if(!response.ok)throw new Error(path+' の読み込みに失敗しました（HTTP '+response.status+'）');
+        if(cache)await cache.put(url,response.clone());
+      }
+      progress('AIモデルを準備中… '+(i+1)+' / '+total);
+    }
+    // Load all engine code once so the first Start press does not wait for JS chunks.
+    visionModule ||= await import('@mediapipe/tasks-vision');
+    tesseractModule ||= await import('tesseract.js');
+    await getOrt();
+    progress('手指追跡モデルを初期化しています…');
+    await initHand();
+    progress('日本語・英語OCRモデルを初期化しています…');
+    await loadOcr();
+    state.enabled.hand=true;
+    state.enabled.depth=true;
+    state.enabled.ocr=true;
+    state.enabled.audio=true;
+    state.modelsReady=true;
+    $('simpleVideoStatus').textContent='AIモデル準備完了';
+    progress('準備完了。動画をアップロードして「スタート」を押してください。');
+    $('simpleStart').disabled=!video.src;
+    status('layer7','全モデルのデータを準備済み','ok');
   }catch(error){
-    $('modelCacheStatus').textContent='キャッシュ利用不可: '+error.message;
+    state.modelsReady=false;
+    progress('モデル準備エラー: '+error.message+'。ページを再読み込みして再試行してください。');
+    $('simpleVideoStatus').textContent='モデル準備エラー';
+    console.error(error);
   }
 }
 
 function bind() {
-  $('simpleCorner').addEventListener('click',()=>{
-    if(!video.videoWidth){progress('先に動画を選択してください。');return;}
-    $('cornerBtn').click();
-    progress('動画の上で、キーボードの左上→右上→右下→左下を順番に4回タップしてください。');
+  $('simpleStart').addEventListener('click',()=>{
+    if(!state.modelsReady){progress('AIモデルを準備しています。完了までお待ちください。');return;}
+    scanWholeVideo().catch(error=>progress('解析エラー: '+error.message));
   });
-  window.addEventListener('tv:corners-set',()=>progress('範囲を設定しました。次に「解析スタート」を押してください。'));
-  $('simpleAnalyze').addEventListener('click',()=>{
-    if(!video.videoWidth){progress('先に動画を選択してください。');return;}
-    $('scanFps').value='10';
-    $('scanVideo').click();
+  $('simpleReset').addEventListener('click',()=>{
+    stopAuto();state.scanRunning=false;
+    stopAudio();
+    if(state.depth){try{state.depth.release();}catch{}state.depth=null;state.depthMap=null;}
+    if(state.yolo){try{state.yolo.release();}catch{}state.yolo=null;}
+    state.previous.clear();state.pendingFlicks.clear();state.lastTapByFinger.clear();
+    getBridge().resetProject();
+    progress(state.modelsReady?'リセットしました。新しい動画をアップロードしてください。':'AIモデルを準備しています。');
+    $('simpleVideoStatus').textContent=state.modelsReady?'準備完了':'準備中…';
   });
-  $('simpleStop').addEventListener('click',()=>{$('cancelScan').click();});
-  $('initAi').addEventListener('click',()=>initializeAll().then(()=>{$('toggleHand').checked=true;state.enabled.hand=true;}).catch(e=>{progress(e.message);status('layer2','初期化失敗','warn');}));
+  $('simpleResultsButton').addEventListener('click',()=>{
+    if(!state.analysisComplete)return;
+    getBridge().renderResults();
+    $('simpleResults').hidden=false;
+    $('simpleResults').scrollIntoView({behavior:'smooth',block:'start'});
+  });
+  window.addEventListener('tv:video-ready',()=>{
+    $('simpleStart').disabled=!state.modelsReady;
+    $('simpleReset').disabled=false;
+    $('simpleFileName').textContent=$('videoFile').files?.[0]?.name||'動画を選択済み';
+  });
+  window.addEventListener('tv:video-changed',()=>{
+    state.analysisComplete=false;state.analysisError=null;
+    state.previous.clear();state.pendingFlicks.clear();state.lastTapByFinger.clear();
+    $('simpleResults').hidden=true;$('simpleResults').innerHTML='';
+    $('simpleResultsButton').disabled=true;$('simpleStart').disabled=!state.modelsReady;
+    $('simpleReset').disabled=false;
+    $('simpleFileName').textContent=$('videoFile').files?.[0]?.name||'動画を読み込み中…';
+  });
+  $('initAi').addEventListener('click',()=>initializeAll().catch(e=>{progress(e.message);status('layer2','初期化失敗','warn');}));
   $('toggleHand').addEventListener('change',e=>{
     state.enabled.hand=e.target.checked;
     if(state.enabled.hand){initHand().catch(err=>{e.target.checked=false;state.enabled.hand=false;progress(err.message);});}
