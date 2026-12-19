@@ -36,7 +36,7 @@ jobs:
           curl -fL --retry 3 --retry-delay 2 "https://huggingface.co/unileon-robotics/YOLO8-ONNX/resolve/373a78d20b7065044849fd21a5c4eae618231a50/yolov8n-seg.onnx" -o public/models/yolov8n-seg.onnx
           echo "f322e2b816501b9dfe88518f7742271f59719fcf46e7cbc42aff46c4f8eddcb5  public/models/yolov8n-seg.onnx" | sha256sum -c -
           curl -fL --retry 3 --retry-delay 2 "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx" -o public/models/depth-anything-v2-small-quantized.onnx
-          echo "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20c  public/models/depth-anything-v2-small-quantized.onnx" | sha256sum -c -
+          echo "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d  public/models/depth-anything-v2-small-quantized.onnx" | sha256sum -c -
           curl -fL --retry 3 --retry-delay 2 "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata.gz" -o public/lang/eng.traineddata.gz
           curl -fL --retry 3 --retry-delay 2 "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/jpn.traineddata.gz" -o public/lang/jpn.traineddata.gz
           du -h public/models/* public/lang/*
